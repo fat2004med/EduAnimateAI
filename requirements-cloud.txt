@@ -1,0 +1,17 @@
+# EduAnimate AI — CLOUD notebook dependencies (Google Colab / Kaggle).
+# NEVER install these on the laptop. torch is pre-installed on Colab and Kaggle.
+torch
+transformers>=4.43
+accelerate>=0.30
+sentencepiece
+bitsandbytes ; platform_system == "Linux"   # optional 4-bit loading on GPU
+numpy
+PyMuPDF>=1.24
+python-docx>=1.1
+python-pptx>=0.6.23
+pydantic>=2.5
+psutil>=5.9
+Pillow>=10.3
+kokoro-onnx>=0.4
+# Personal voice cloning (installed by the notebook only when a consented profile is used):
+#   chatterbox-tts   (MIT)      or   coqui-tts (XTTS-v2, Coqui Public Model License: non-commercial)

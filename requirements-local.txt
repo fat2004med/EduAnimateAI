@@ -1,0 +1,21 @@
+# EduAnimate AI — LOCAL (Windows laptop) dependencies. Lightweight only:
+# no PyTorch, no Transformers, no Manim, no CUDA, no large models.
+fastapi>=0.110,<1.0
+uvicorn>=0.29
+python-multipart>=0.0.9
+SQLAlchemy>=2.0
+pydantic>=2.5
+PyMuPDF>=1.24
+python-docx>=1.1
+python-pptx>=0.6.23
+Pillow>=10.3
+psutil>=5.9
+numpy>=1.24
+# tests
+pytest>=8.0
+httpx>=0.27
+# Local narration engines (installed separately by setup.bat so a failure does not block setup):
+#   piper-tts>=1.2       Piper voices (~60 MB each, downloaded in Voice Studio)
+#   kokoro-onnx>=0.4     Kokoro-82M (Apache-2.0, ~120 MB model downloaded in Voice Studio)
+# Windows built-in voices need nothing extra.
+# Personal voice cloning is an OPTIONAL separate environment: install_voice_cloning.bat (PyTorch, ~3 GB).

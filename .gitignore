@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+# Node
+frontend/node_modules/
+# frontend/dist/ is shipped pre-built so Node.js is optional
+# frontend/dist/
+# Local configuration / data (data lives on D:\EduAnimateAI by default)
+backend/data_location.txt
+*.log
+# Tools downloaded by the user
+tools/ffmpeg/
+# Never commit voice models or credentials
+*.onnx
+*.onnx.json
+.env

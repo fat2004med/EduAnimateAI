@@ -1,0 +1,53 @@
+# Forces and Motion: A Beginner's Guide
+
+## Chapter 1: Speed
+
+Speed is the distance an object travels in a given amount of time. When a car moves quickly, it covers a large distance in a short time, so its speed is high.
+
+We calculate speed with a simple formula. The formula is given below, where v is the speed, d is the distance travelled and t is the time taken.
+
+v = d / t
+
+Speed is measured in metres per second (m/s) or kilometres per hour (km/h). For example, a cyclist who travels 100 metres in 20 seconds has a speed of 5 m/s.
+
+### Average speed
+
+Average speed is the total distance divided by the total time for the whole journey. Real objects rarely move at a constant speed, so we often use the average.
+
+
+Object | Speed (m/s)
+Walking person | 1.5
+Cyclist | 5
+Car in city | 14
+Cheetah | 30
+
+
+## Chapter 2: Acceleration
+
+Acceleration is the rate at which velocity changes with time. If an object speeds up, slows down or changes direction, it is accelerating.
+
+Acceleration is calculated with the formula below, where a is the acceleration, v is the final velocity, u is the initial velocity and t is the time taken.
+
+a = (v - u) / t
+
+The unit of acceleration is metres per second squared (m/s²). For instance, a bus that goes from 0 to 10 m/s in 5 seconds has an acceleration of 2 m/s².
+
+### How to solve acceleration problems
+
+- Step 1: Write down the initial velocity u and the final velocity v.
+- Step 2: Find the change in velocity by calculating v - u.
+- Step 3: Divide the change in velocity by the time t.
+- Step 4: Write the answer with the correct unit, m/s².
+
+## Chapter 3: Newton's Second Law
+
+Force is a push or a pull that can change the motion of an object. Mass is the amount of matter in an object, measured in kilograms (kg).
+
+Newton's second law tells us that the force on an object equals its mass multiplied by its acceleration. In the formula, F is the force, m is the mass and a is the acceleration.
+
+F = m × a
+
+Force is measured in newtons (N). One newton is the force needed to give a 1 kg mass an acceleration of 1 m/s². For example, pushing a 2 kg trolley so that it accelerates at 3 m/s² needs a force of 6 N.
+
+This law explains why it is harder to push a full shopping trolley than an empty one: a larger mass needs a larger force to reach the same acceleration.
+
