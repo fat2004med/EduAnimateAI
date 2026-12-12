@@ -264,7 +264,11 @@ def test_language_rules():
     assert check_voice_language("hi", "hi")[0] and not check_voice_language("en", "hi")[0]
     u = normalise_urdu("يہ ايک مثال ہے. كيا آپ تيار ہيں?")
     assert "۔" in u and "؟" in u and "ي" not in u and "ك" not in u
-    assert split_for_tts("پہلا جملہ۔ دوسرا جملہ؟ तीसरा वाक्य।", "ur") == ["پہلا جملہ۔", "دوسرا جملہ؟", "तीसरा वाक्य।"]
+    assert split_for_tts("یہ پہلا جملہ ہے۔ کیا یہ دوسرا جملہ ہے؟ यह तीसरा वाक्य है।", "ur") == [
+        "یہ پہلا جملہ ہے۔", "کیا یہ دوسرا جملہ ہے؟", "यह तीसरा वाक्य है।"]
+    # number-only pieces such as "2." are attached to the next sentence (voice-cloning models crash on them)
+    assert split_for_tts("You will learn: 1. Explain chunking well. 2. Use the formula correctly.", "en") == [
+        "You will learn: 1.", "Explain chunking well.", "2. Use the formula correctly."]
     assert "hay" in prepare_tts_text("Yeh formula hai.", "roman_ur")
     assert "equals" in prepare_tts_text("v = d / t", "en")
 
@@ -335,3 +339,69 @@ def test_llm_output_conversion(samples):
     s = llm_chapter_script(Stub(), "p1", ch, "en", {"max_new_tokens": 100}, log=lambda m: None)
     assert [x["kind"] for x in s["sections"]] == ["introduction", "formula", "summary"]
     assert s["sections"][1]["formula_data"]["symbols"][0]["meaning"] == "speed"
+
+
+# ------------------------------------------------------------------ sync, full lines, icons, cleanup
+def test_visuals_follow_the_spoken_sentences():
+    from eduanimate_core.scenes import build_scene, match_cues
+    cues = [{"text": "Now let's look at the steps.", "start": 0.2, "end": 2.0},
+            {"text": "Step 1: Load the documents from their sources.", "start": 2.3, "end": 5.0},
+            {"text": "Step 2: Split the documents into small chunks.", "start": 5.3, "end": 8.0},
+            {"text": "Step 3: Store every chunk in the vector database.", "start": 8.3, "end": 11.0}]
+    items = ["Load the documents from their sources.", "Split the documents into small chunks.",
+             "Store every chunk in the vector database."]
+    assert match_cues(items, cues) == [1, 2, 3]
+    sec = {"section_id": "s1", "kind": "detailed_explanation", "title": "Steps", "narration": " ".join(c["text"] for c in cues),
+           "on_screen_text": items, "animation_instructions": {"template": "flowchart", "params": {"steps": items}}}
+    sc = build_scene(sec, 12.0, "c", "Chapter", cues=cues)
+    starts = sorted(sh["anim"]["start"] for sh in sc["shapes"] if sh["type"] == "text" and sh["lines"] and sh["lines"][0][:2] in ("1.", "2.", "3."))
+    assert [round(x, 1) for x in starts] == [2.6, 5.6, 8.6]      # each step is written when it is spoken
+    token = next(sh for sh in sc["shapes"] if sh["type"] == "token")
+    assert token["times"] == [2.3, 5.3, 8.3]
+
+
+def test_full_lines_instead_of_half_lines():
+    from eduanimate_core.scenes import expand_items
+    narr = "Speed is the distance an object travels in a given amount of time, so a fast car covers a long distance."
+    assert expand_items(["Speed is the distance an object travels in a given amount of time"], narr) == [narr]
+    assert expand_items(["Speed is the distance an object travels…"], narr) == [narr]
+    assert expand_items(["My own custom text"], narr) == ["My own custom text"]
+
+
+def test_icons_and_new_shapes_render():
+    from eduanimate_core.icons import ICONS, icon_for
+    from eduanimate_core.rasterizer import render_still
+    from eduanimate_core.svg_export import scene_to_svg
+    assert icon_for("Store the chunks in the vector database") == "database"
+    assert icon_for("Retrieve the most similar chunks") == "search"
+    shapes = [{"type": "icon", "name": n, "x": 20 + (i % 8) * 140, "y": 40 + (i // 8) * 160, "size": 100, "color": "#2563EB",
+               "accent": "#F59E0B", "anim": {"type": "pop", "start": 0, "duration": 0.3}} for i, n in enumerate(ICONS)]
+    shapes.append({"type": "token", "points": [[100, 600], [600, 600]], "times": [0.5, 2.0], "r": 10, "color": "#F59E0B",
+                   "anim": {"type": "fade", "start": 0.5, "duration": 0.3}})
+    shapes.append({"type": "text", "x": 10, "y": 680, "lines": ["page 1"], "size": 20, "color": "#000000", "hide_at": 1.0,
+                   "anim": {"type": "none"}})
+    scene = {"width": 1280, "height": 720, "background": "#FAFAF7", "duration": 3.0, "shapes": shapes}
+    a, b = render_still(scene, 0.8, 640, 360, 1), render_still(scene, 2.5, 640, 360, 1)
+    assert a.tobytes() != b.tobytes()   # token moved and the hidden text disappeared
+    assert "<set attributeName=\"visibility\"" in scene_to_svg(scene)
+
+
+@needs_ffmpeg
+def test_voice_cleanup_keeps_length_and_lowers_noise(tmp_path):
+    import math, random, struct, wave as wv
+    from eduanimate_core.audio_quality import assess_voice_sample, clean_voice
+    r = 24000
+    src = tmp_path / "n.wav"
+    with wv.open(str(src), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(r)
+        fr = bytearray()
+        for i in range(8 * r):
+            on = (i // 6000) % 3 != 2
+            v = (0.3 * math.sin(2 * math.pi * 190 * i / r) if on else 0) + random.uniform(-0.02, 0.02)
+            fr += struct.pack("<h", int(max(-1, min(1, v)) * 32767))
+        w.writeframes(bytes(fr))
+    out = tmp_path / "c.wav"
+    clean_voice(str(src), str(out))
+    a, b = assess_voice_sample(str(src)), assess_voice_sample(str(out))
+    assert a["duration"] == b["duration"]
+    assert b["noise_floor_dbfs"] < a["noise_floor_dbfs"] - 6

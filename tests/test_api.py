@@ -252,3 +252,15 @@ def test_voice_profile_consent_lifecycle(client, tmp_path, data_dir):
     client.delete(f"/api/voice-profiles/{vp['id']}")
     assert not sample.exists()
     assert client.get("/api/voice-profiles/consent-log").json()[-1]["event"] == "profile_and_sample_deleted"
+
+
+def test_interrupted_job_can_be_dismissed(client):
+    from app.database import Job, SessionLocal
+    from eduanimate_core.utils import new_id
+    jid = new_id("job_")
+    with SessionLocal() as db:
+        db.add(Job(id=jid, project_id=None, kind="narration", status="interrupted", params="{}", message="x"))
+        db.commit()
+    assert any(j["id"] == jid for j in client.get("/api/jobs").json())
+    assert client.post(f"/api/jobs/{jid}/dismiss").status_code == 200
+    assert not any(j["id"] == jid for j in client.get("/api/jobs").json())

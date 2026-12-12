@@ -13,7 +13,7 @@ ROOT_DIR = BACKEND_DIR.parent
 LOCATION_FILE = BACKEND_DIR / "data_location.txt"  # written by setup.bat
 
 SUBDIRS = ["Projects", "Uploads", "Extracted", "Scripts", "Audio", "Animations", "Videos", "Exports", "Backups",
-           "Temp", "Logs", "Voices"]
+           "Temp", "Logs", "Voices", "Tutorials"]
 
 DEFAULT_SETTINGS = {
     "default_language": "en",

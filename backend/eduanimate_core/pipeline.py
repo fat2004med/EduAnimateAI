@@ -34,6 +34,7 @@ def dirs(project_dir) -> dict[str, Path]:
     base = Path(project_dir)
     return {k: base / k for k in DIR_KEYS}
 SCENE_PAD = 0.7  # seconds of silence after each narrated section
+RENDER_VERSION = 2  # bump when the look/timing of rendered scenes changes (cloud re-renders older videos)
 
 
 def _noop(p: float, m: str) -> None:  # pragma: no cover
@@ -47,7 +48,7 @@ class NarrationError(Exception):
 
 def narrate_chapter(script: dict, project_dir, voice_id: str | None, language: str = "en", speed: float = 1.0,
                     sentence_pause: float = 0.25, silent_mode: bool = False, engine_ctx=None,
-                    acknowledged_approximation: bool = False, force: bool = False,
+                    acknowledged_approximation: bool = False, force: bool = False, voice_cleanup: bool = True,
                     cancel: Callable[[], bool] | None = None, progress: Progress = _noop,
                     synth: Callable | None = None, synth_name: str = "custom") -> dict:
     """Generate real speech for every section of an approved script.
@@ -93,8 +94,8 @@ def narrate_chapter(script: dict, project_dir, voice_id: str | None, language: s
         key = sha256_text(json.dumps([engine, vid, round(speed, 2), sentence_pause, language, display], ensure_ascii=False))
         out = adir / f"{sec['section_id']}.wav"
         prev = manifest.get(sec["section_id"])
-        if prev and prev.get("key") == key and out.exists() and not force:
-            continue  # checkpoint hit
+        if prev and out.exists() and not force and (prev.get("key") == key or _same_speech(prev, engine, vid, speed, language, display)):
+            continue  # checkpoint hit (also when only the sentence splitting changed: the speech is the same)
         progress(i / len(sections), f"Narrating section {i + 1}/{len(sections)}")
         if silent_mode:
             dur = sec.get("estimated_duration") or 5.0
@@ -124,6 +125,11 @@ def narrate_chapter(script: dict, project_dir, voice_id: str | None, language: s
                 segs.append({"text": d_txt, "start": round(t, 3), "end": round(t + d, 3)})
                 t += d + pause
             dur = concat_wavs(parts, str(out), rate)
+            cleaned = False
+            if is_cloned_voice(vid) and voice_cleanup:
+                from .audio_quality import clean_voice
+                clean_voice(str(out), str(out))
+                cleaned = True
             try:
                 assert_real_speech(str(out), f"Section {i + 1} narration")
             except ValueError as e:
@@ -132,7 +138,7 @@ def narrate_chapter(script: dict, project_dir, voice_id: str | None, language: s
                 Path(o).unlink(missing_ok=True)
         manifest[sec["section_id"]] = {"key": key, "path": str(out), "duration": round(dur, 3), "engine": engine,
                                        "voice": vid, "language": language, "speed": speed, "segments": segs,
-                                       "created": time.time()}
+                                       "cleaned": False if silent_mode else cleaned, "created": time.time()}
         atomic_write_json(man_path, manifest)
     valid = {s["section_id"] for s in sections}
     for k in list(manifest):
@@ -141,6 +147,17 @@ def narrate_chapter(script: dict, project_dir, voice_id: str | None, language: s
     atomic_write_json(man_path, manifest)
     progress(1.0, "Narration complete")
     return manifest
+
+
+def is_cloned_voice(voice_id: str | None) -> bool:
+    return bool(voice_id) and str(voice_id).startswith("profile")
+
+
+def _same_speech(prev: dict, engine, vid, speed, language, display) -> bool:
+    segs = prev.get("segments") or []
+    return (prev.get("engine") == engine and prev.get("voice") == vid and abs(float(prev.get("speed", 1.0)) - float(speed)) < 1e-6
+            and prev.get("language") == language and bool(segs)
+            and " ".join(x["text"] for x in segs).split() == " ".join(display).split())
 
 
 def narration_summary(project_dir, chapter_id: str) -> dict:
@@ -188,7 +205,8 @@ def render_chapter(script: dict, project_dir: str, settings: dict, cancel: Calla
     engines = sorted({narr[s_["section_id"]].get("engine", "?") for s_ in script["sections"]})
     audio_engine = ",".join(engines)
     durations = {k: v + pad for k, v in speech.items()}
-    scenes = build_chapter_scenes(script, durations, settings.get("aspect", "16:9"), theme, title_card)
+    cues = {sid: (narr.get(sid) or {}).get("segments") or [] for sid in speech}
+    scenes = build_chapter_scenes(script, durations, settings.get("aspect", "16:9"), theme, title_card, cues=cues)
     atomic_write_json(D["scenes"] / f"{cid}.json", {"chapter_id": cid, "scenes": scenes})
 
     cache = D["render_cache"] / cid
@@ -222,6 +240,13 @@ def render_chapter(script: dict, project_dir: str, settings: dict, cancel: Calla
             f.unlink(missing_ok=True)
 
     # audio aligned to scene slots
+    if settings.get("voice_cleanup", True):  # older cloned narration that was made before cleanup existed
+        from .audio_quality import clean_voice
+        for sid, ent in narr.items():
+            if sid in wavs and is_cloned_voice(ent.get("voice")) and not ent.get("cleaned"):
+                cleaned = D["tmp"] / f"{cid}_{sid}_clean.wav"
+                D["tmp"].mkdir(parents=True, exist_ok=True)
+                wavs[sid] = clean_voice(wavs[sid], str(cleaned))
     parts: list[tuple[str | None, float]] = []
     for sc in scenes:
         parts.append((wavs.get(sc["section_id"]), sc["duration"]))
@@ -271,7 +296,7 @@ def render_chapter(script: dict, project_dir: str, settings: dict, cancel: Calla
               "size_bytes": info["size"], "scenes": len(scenes), "audio_engine": audio_engine,
               "resolution": f"{w}x{h}", "fps": fps, "script_hash": sha256_text(str(script["sections"]))[:16],
               "settings_hash": sha256_text(str(sorted(settings.items())))[:16], "completed_at": time.time(),
-              "narration_hash": _narr_hash(narr, script), "silent_mode": silent_mode,
+              "narration_hash": _narr_hash(narr, script), "silent_mode": silent_mode, "render_version": RENDER_VERSION,
               "voices": sorted({narr[s_["section_id"]].get("voice", "?") for s_ in script["sections"]})}
     atomic_write_json(vdir / f"{cid}.json", result)
     progress(1.0, "Chapter complete")

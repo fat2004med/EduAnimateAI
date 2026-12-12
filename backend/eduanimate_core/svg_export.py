@@ -86,6 +86,58 @@ def _character_svg(sh: dict) -> tuple[str, tuple]:
     return "".join(parts), (x - 70 * s, y - 300 * s, 200 * s, 300 * s)
 
 
+def _icon_svg(sh: dict) -> tuple[str, tuple]:
+    from .icons import icon_primitives
+    out = []
+    for pr in icon_primitives(sh["name"], sh["x"], sh["y"], sh["size"], sh["color"], sh.get("accent", sh["color"])):
+        fill = pr.get("fill") or "none"
+        stroke = f' stroke="{pr["stroke"]}" stroke-width="{pr.get("w", 2):.1f}" stroke-linejoin="round" stroke-linecap="round"' if pr.get("stroke") else ""
+        k = pr["k"]
+        if k == "rect":
+            x0, y0, x1, y1 = pr["box"]
+            out.append(f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" height="{y1 - y0:.1f}" rx="{pr.get("r", 0):.1f}" fill="{fill}"{stroke}/>')
+        elif k in ("ellipse", "chord", "arc"):
+            x0, y0, x1, y1 = pr["box"]
+            cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+            if k == "ellipse":
+                out.append(f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="{rx:.1f}" ry="{ry:.1f}" fill="{fill}"{stroke}/>')
+            else:
+                a0, a1 = math.radians(pr["a0"]), math.radians(pr["a1"])
+                p0 = (cx + rx * math.cos(a0), cy + ry * math.sin(a0))
+                p1 = (cx + rx * math.cos(a1), cy + ry * math.sin(a1))
+                large = 1 if (pr["a1"] - pr["a0"]) % 360 > 180 else 0
+                path = f'M {p0[0]:.1f} {p0[1]:.1f} A {rx:.1f} {ry:.1f} 0 {large} 1 {p1[0]:.1f} {p1[1]:.1f}' + (" Z" if k == "chord" else "")
+                out.append(f'<path d="{path}" fill="{fill if k == "chord" else "none"}"{stroke}/>')
+        elif k in ("poly", "line"):
+            pts = " ".join(f"{a:.1f},{b:.1f}" for a, b in pr["pts"])
+            tag = "polygon" if k == "poly" else "polyline"
+            out.append(f'<{tag} points="{pts}" fill="{fill if k == "poly" else "none"}"{stroke}/>')
+        elif k == "text":
+            out.append(f'<text x="{pr["xy"][0]:.1f}" y="{pr["xy"][1] + pr["size"] * 0.35:.1f}" font-size="{pr["size"]:.1f}" '
+                       f'font-family="{FONT}" font-weight="700" text-anchor="middle" fill="{pr["fill"]}">{escape(pr["text"])}</text>')
+    return "".join(out), (sh["x"], sh["y"], sh["size"], sh["size"])
+
+
+def _token_svg(sh: dict, duration: float) -> tuple[str, tuple]:
+    pts, times = sh["points"], sh["times"]
+    keys = [(0.0, pts[0])]
+    for i in range(1, min(len(pts), len(times))):
+        keys.append((max(keys[-1][0], times[i] - 0.6), pts[i - 1]))
+        keys.append((max(keys[-1][0], times[i]), pts[i]))
+    keys.append((max(keys[-1][0], duration), keys[-1][1]))
+    D = max(0.1, duration)
+    kt = ";".join(f"{min(1.0, k / D):.4f}" for k, _ in keys)
+    cx = ";".join(f"{p[0]:.1f}" for _, p in keys)
+    cy = ";".join(f"{p[1]:.1f}" for _, p in keys)
+    r = sh.get("r", 10)
+    anim = (f'<animate attributeName="cx" values="{cx}" keyTimes="{kt}" dur="{D:.2f}s" fill="freeze"/>'
+            f'<animate attributeName="cy" values="{cy}" keyTimes="{kt}" dur="{D:.2f}s" fill="freeze"/>')
+    inner = (f'<circle cx="{pts[0][0]:.1f}" cy="{pts[0][1]:.1f}" r="{r + 4}" fill="#FFFFFF">{anim}</circle>'
+             f'<circle cx="{pts[0][0]:.1f}" cy="{pts[0][1]:.1f}" r="{r}" fill="{sh["color"]}">{anim}</circle>')
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return inner, (min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
 def scene_to_svg(scene: dict) -> str:
     W, H = scene["width"], scene["height"]
     defs: list[str] = []
@@ -145,9 +197,16 @@ def scene_to_svg(scene: dict) -> str:
             bbox = (x, y, w, h)
         elif t == "character":
             inner, bbox = _character_svg(sh)
+        elif t == "icon":
+            inner, bbox = _icon_svg(sh)
+        elif t == "token":
+            inner, bbox = _token_svg(sh, scene["duration"])
         else:
             continue
-        body.append(_wrap_anim(inner, anim, bbox, uid, defs))
+        g = _wrap_anim(inner, anim, bbox, uid, defs)
+        if sh.get("hide_at") is not None:
+            g = f'<g>{g}<set attributeName="visibility" to="hidden" begin="{sh["hide_at"]:.2f}s" fill="freeze"/></g>'
+        body.append(g)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">'
             f'<defs>{"".join(defs)}</defs><rect width="100%" height="100%" fill="{scene["background"]}"/>'
             + "".join(body) + "</svg>")

@@ -18,7 +18,7 @@ export default function Dashboard() {
         actions={<Link to="/new" className="btn-primary"><PlusCircle className="w-4 h-4" />New lecture</Link>} />
       {data.interrupted_jobs > 0 && (
         <Alert type="warning" title="Interrupted work found">
-          {data.interrupted_jobs} job(s) were interrupted when the app closed. Completed chapters are safe. <Link className="underline" to="/render">Open the Rendering Center</Link> to resume.
+          {data.interrupted_jobs} job(s) were interrupted when the app closed. Completed chapters are safe. <Link className="underline font-medium" to="/render">Open the Rendering Center</Link> — the interrupted jobs are listed at the top with <b>Resume</b> and <b>Dismiss</b> buttons.
         </Alert>
       )}
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">

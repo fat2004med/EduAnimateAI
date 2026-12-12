@@ -10,8 +10,8 @@ export default function RenderingCenter() {
     <div className="space-y-6">
       <PageHeader title="Rendering Center" subtitle="Render MP4 lectures locally chapter by chapter, or hand heavy work to a free cloud notebook." icon={Film}
         actions={<div className="flex gap-1"><button className={tab === 'local' ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab('local')}><Film className="w-4 h-4" />Local render</button><button className={tab === 'cloud' ? 'btn-primary' : 'btn-secondary'} onClick={() => setTab('cloud')}><Cloud className="w-4 h-4" />Cloud (Colab / Kaggle)</button></div>} />
-      <NeedProject>{tab === 'local' ? <Local key={projectId} pid={projectId} /> : <CloudTab key={projectId} pid={projectId} />}</NeedProject>
       <AllJobs />
+      <NeedProject>{tab === 'local' ? <Local key={projectId} pid={projectId} /> : <CloudTab key={projectId} pid={projectId} />}</NeedProject>
     </div>
   )
 }
@@ -116,10 +116,28 @@ function ProjectJobs({ pid }) {
 }
 
 function AllJobs() {
+  const toast = useToast()
   const jobs = useApi('/api/jobs', [], { interval: 5000 })
-  const interrupted = (jobs.data || []).filter((j) => j.status === 'interrupted')
-  if (!interrupted.length) return null
-  return <Alert type="warning" title="Interrupted jobs">{interrupted.length} job(s) were interrupted. Select their project and click Resume — finished chapters and scenes will not be rendered again.</Alert>
+  const stuck = (jobs.data || []).filter((j) => j.status === 'interrupted')
+  if (!stuck.length) return null
+  const act = async (url, ok) => { try { await api.post(url); toast(ok, 'info'); jobs.reload() } catch (e) { toast(e.message, 'error') } }
+  const names = { narration: 'Narration', render: 'Video render', voice_download: 'Voice download', kokoro_install: 'Kokoro install' }
+  return (
+    <Card title={`Interrupted jobs (${stuck.length})`}>
+      <p className="text-sm muted mb-3">These jobs stopped when the app was closed. <b>Resume</b> continues from the last finished part (nothing finished is redone). <b>Dismiss</b> removes the message if you don't need the job any more — files already created are kept.</p>
+      <div className="space-y-2">
+        {stuck.map((j) => (
+          <div key={j.id} className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 rounded-lg p-3 text-sm">
+            <div><b>{names[j.kind] || j.kind}</b>{j.project_name ? ` — ${j.project_name}` : ''}<div className="text-xs text-slate-500">{Math.round((j.progress || 0) * 100)}% done · {j.message}</div></div>
+            <div className="flex gap-2">
+              <button className="btn-primary py-1" onClick={() => act(`/api/jobs/${j.id}/resume`, 'Resumed from the last checkpoint')}>Resume</button>
+              <button className="btn-secondary py-1" onClick={() => act(`/api/jobs/${j.id}/dismiss`, 'Dismissed')}>Dismiss</button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
 }
 
 function CloudTab({ pid }) {

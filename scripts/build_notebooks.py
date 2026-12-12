@@ -48,6 +48,7 @@ CONFIG = {
     "voice": "job",
     "clone_engine": "auto",       # "chatterbox" (MIT, 23 languages incl. en/hi) or "xtts" (non-commercial licence)
     "speed": None,                # None = speed chosen in the app
+    "rerender_old_videos": True,  # re-render chapters made by an older version (narration is reused, NOT re-generated)
     "render": True,               # render chapter MP4s in the notebook
     "resolution": "720p",         # "720p" or "1080p"
     "aspect": "16:9",             # "16:9" or "9:16"
@@ -117,7 +118,19 @@ if vp and wants_profile:
         else:
             !pip -q install coqui-tts
     else:
-        !pip -q install chatterbox-tts
+        import importlib.util
+        if importlib.util.find_spec("chatterbox") is None:
+            !pip -q install chatterbox-tts
+            # chatterbox-tts installs its own PyTorch version; torchvision no longer matches it, and the old
+            # PyTorch is still loaded in this session -> remove torchvision and restart the session ONCE.
+            !pip -q uninstall -y torchvision
+            print("\n>>> Chatterbox installed. The session will now RESTART (a 'session crashed' message is expected).")
+            print(">>> After it reconnects, run the cells again from the top, SKIPPING cell 2. This cell will not restart again.")
+            import os, time
+            time.sleep(2)
+            os.kill(os.getpid(), 9)
+        else:
+            print("Chatterbox is installed and ready.")
 else:
     print("No personal voice used in this run.")
 '''
@@ -125,7 +138,11 @@ else:
 RUN = '''
 # Run the pipeline. Safe to re-run: completed chapters are skipped (checkpoints in WORK_ROOT).
 from eduanimate_core.cloud_pipeline import run_cloud_job
-result_zip = run_cloud_job(JOB_ZIP, WORK_ROOT, CONFIG)
+from eduanimate_core.voiceover import is_voiceover_job, run_voiceover_job
+if is_voiceover_job(JOB_ZIP):   # Tutorial Voiceover job: only the script lines (+ consented voice sample)
+    result_zip = run_voiceover_job(JOB_ZIP, WORK_ROOT, CONFIG)
+else:
+    result_zip = run_cloud_job(JOB_ZIP, WORK_ROOT, CONFIG)
 print("\\nRESULT:", result_zip)
 '''
 
@@ -135,6 +152,10 @@ COLAB = [
 
 Processes a **job ZIP exported from the EduAnimate desktop app** (Rendering Center → Cloud tab) and produces a
 **result ZIP** to import back into the app.
+
+It also runs **Tutorial Voiceover jobs** (Tutorial Voiceover → "Export for Colab"): only the timestamped script lines
+(and, with your permission, your consented voice sample) are uploaded; the screen recording stays on your laptop. The
+result ZIP holds one audio clip per line — import it in the Tutorial Voiceover page and render the video there.
 
 Pipeline: validate job → detect hardware → (optional) generate chapter scripts with a Qwen instruct model →
 **real spoken narration** (Kokoro, MMS-TTS or your consented personal voice via Chatterbox/XTTS-v2) → animated scenes →
@@ -169,11 +190,14 @@ print("Work/checkpoint folder:", WORK_ROOT)
 # Upload the job ZIP exported by the EduAnimate app (…_job.zip)
 import glob, os, shutil
 from google.colab import files
-existing = sorted(glob.glob(os.path.join(WORK_ROOT, "*_job.zip")))
-if existing:
-    print("Found job ZIP(s) from a previous session:", existing)
+USE_PREVIOUS_JOB = False   # True = reuse the newest job ZIP already in WORK_ROOT (resume without uploading again)
+existing = sorted(glob.glob(os.path.join(WORK_ROOT, "*_job.zip")), key=os.path.getmtime)
+if existing and USE_PREVIOUS_JOB:
+    print("Reusing the newest job ZIP from a previous session:", existing[-1])
     JOB_ZIP = existing[-1]
 else:
+    print("Choose the job ZIP exported by the app (lecture …_job.zip or tutorial …_voiceover_job.zip).")
+    print("Uploading the same ZIP again after a disconnect resumes from the checkpoints.")
     up = files.upload()
     name = [n for n in up if n.endswith(".zip")][0]
     JOB_ZIP = os.path.join(WORK_ROOT, os.path.basename(name))
@@ -183,13 +207,22 @@ print("Using job:", JOB_ZIP)
     md("## 5. Validate the job manifest"),
     code('''
 from eduanimate_core.packaging import load_job_package
-info = load_job_package(JOB_ZIP, "/content/_job_check")
-m = info["manifest"]
-print("Project:", m["project_name"], "| language:", m["language"], "| chapters:", len(m["chapters"]))
-for c in m["chapters"]:
-    print(f"  - {c['chapter_id']}: {c['title']} (script: {c['script_status']})")
+from eduanimate_core.voiceover import is_voiceover_job, load_voiceover_job
+if is_voiceover_job(JOB_ZIP):
+    info = load_voiceover_job(JOB_ZIP, "/content/_job_check")
+    m = info["manifest"]
+    print("Tutorial voiceover:", m["tutorial_name"], "| voice:", m["voice"], "| lines:", len(m["lines"]))
+    print("(The screen recording stays on your laptop; only these lines are voiced here.)")
+    for ln in m["lines"][:50]:
+        print(f"  {ln['time']:7.1f}s  {ln['text'][:90]}")
+else:
+    info = load_job_package(JOB_ZIP, "/content/_job_check")
+    m = info["manifest"]
+    print("Project:", m["project_name"], "| language:", m["language"], "| chapters:", len(m["chapters"]))
+    for c in m["chapters"]:
+        print(f"  - {c['chapter_id']}: {c['title']} (script: {c['script_status']})")
 '''),
-    md("## 5b. Personal voice (only if you included a consented voice profile)"), code(CLONE_CELL),
+    md("## 5b. Personal voice (only if you included a consented voice profile)\n\nThe first time, this cell installs the voice engine and **restarts the session automatically**. Then run the cells again from the top, skipping cell 2."), code(CLONE_CELL),
     md("## 6. Run the pipeline (re-run this cell after a disconnect to resume)"), code(RUN),
     md("## 7. Download the result ZIP and import it in the app (Rendering Center → Cloud → Import)"),
     code('''
@@ -223,7 +256,7 @@ os.makedirs(WORK_ROOT, exist_ok=True)
 for prev in glob.glob("/kaggle/input/*/eduanimate_work"):
     print("Restoring checkpoints from", prev)
     shutil.copytree(prev, WORK_ROOT, dirs_exist_ok=True)
-jobs = sorted(glob.glob("/kaggle/input/**/*_job.zip", recursive=True)) or sorted(glob.glob(os.path.join(WORK_ROOT, "*_job.zip")))
+jobs = sorted(glob.glob("/kaggle/input/**/*_job.zip", recursive=True), key=os.path.getmtime) or sorted(glob.glob(os.path.join(WORK_ROOT, "*_job.zip")), key=os.path.getmtime)
 if not jobs:
     raise SystemExit("No *_job.zip found. Add the job ZIP exported by EduAnimate as a Kaggle dataset.")
 JOB_ZIP = jobs[-1]
@@ -232,13 +265,22 @@ print("Using job:", JOB_ZIP)
     md("## 5. Validate the job manifest"),
     code('''
 from eduanimate_core.packaging import load_job_package
-info = load_job_package(JOB_ZIP, "/kaggle/working/_job_check")
-m = info["manifest"]
-print("Project:", m["project_name"], "| language:", m["language"], "| chapters:", len(m["chapters"]))
-for c in m["chapters"]:
-    print(f"  - {c['chapter_id']}: {c['title']} (script: {c['script_status']})")
+from eduanimate_core.voiceover import is_voiceover_job, load_voiceover_job
+if is_voiceover_job(JOB_ZIP):
+    info = load_voiceover_job(JOB_ZIP, "/kaggle/working/_job_check")
+    m = info["manifest"]
+    print("Tutorial voiceover:", m["tutorial_name"], "| voice:", m["voice"], "| lines:", len(m["lines"]))
+    print("(The screen recording stays on your laptop; only these lines are voiced here.)")
+    for ln in m["lines"][:50]:
+        print(f"  {ln['time']:7.1f}s  {ln['text'][:90]}")
+else:
+    info = load_job_package(JOB_ZIP, "/kaggle/working/_job_check")
+    m = info["manifest"]
+    print("Project:", m["project_name"], "| language:", m["language"], "| chapters:", len(m["chapters"]))
+    for c in m["chapters"]:
+        print(f"  - {c['chapter_id']}: {c['title']} (script: {c['script_status']})")
 '''),
-    md("## 5b. Personal voice (only if you included a consented voice profile)"), code(CLONE_CELL),
+    md("## 5b. Personal voice (only if you included a consented voice profile)\n\nThe first time, this cell installs the voice engine and **restarts the session automatically**. Then run the cells again from the top, skipping cell 2."), code(CLONE_CELL),
     md("## 6. Run the pipeline (re-run to resume)"), code(RUN),
     md("## 7. Get the result"),
     code('''

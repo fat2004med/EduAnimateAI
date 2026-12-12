@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     "voice": "job",                # job (as chosen in the app) | auto | mms | kokoro:<voice> | profile | silent
     "clone_engine": "auto",        # auto | chatterbox (MIT) | xtts (non-commercial licence)
     "speed": None,                 # None = value from the job
+    "rerender_old_videos": True,   # re-render chapters made by an older version (reuses the existing narration)
     "render": True,
     "resolution": "720p", "aspect": "16:9", "fps": 25, "supersample": 2, "theme": "whiteboard",
     "combine": True,
@@ -493,10 +494,14 @@ def run_cloud_job(job_zip: str, work_root: str, config: dict | None = None,
         st = status["chapters"].setdefault(cid, {})
         script = read_json(scripts_dir / f"{cid}.json")
         try:
+            from .pipeline import RENDER_VERSION
+            done_rec = read_json(job_dir / "videos" / f"{cid}.json", {}) or {}
             if st.get("stage") == "completed" and (job_dir / "videos" / f"{cid}.mp4").exists():
-                L(f"{cid}: already completed (checkpoint)")
-                results.append(read_json(job_dir / "videos" / f"{cid}.json"))
-                continue
+                if done_rec.get("render_version") == RENDER_VERSION or not cfg.get("rerender_old_videos", True):
+                    L(f"{cid}: already completed (checkpoint)")
+                    results.append(done_rec)
+                    continue
+                L(f"{cid}: re-rendering with the improved animations (narration is reused, not regenerated)")
             L(f"{cid}: narration ...")
             narrate_chapter(script, str(job_dir), None, language, speed=speed, silent_mode=silent,
                             synth=None if silent else synth, synth_name=voice_name)

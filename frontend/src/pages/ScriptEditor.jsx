@@ -6,7 +6,7 @@ import {
 import { api, estimateSeconds, fmtDuration } from '../api'
 import { Alert, Badge, Card, Empty, ErrorBox, Modal, NeedProject, PageHeader, Spinner, StatusBadge, useApi, useProject, useToast } from '../components/ui'
 
-const TEMPLATES = ['bullets', 'definition', 'formula', 'worked_example', 'flowchart', 'bar_chart', 'classroom', 'neural_network', 'array', 'summary', 'quiz', 'title']
+const TEMPLATES = ['bullets', 'concept_map', 'definition', 'formula', 'worked_example', 'flowchart', 'bar_chart', 'classroom', 'neural_network', 'array', 'summary', 'quiz', 'title']
 const ORIGIN = { source: ['green', 'From source'], supplementary: ['purple', 'Supplementary'], mixed: ['blue', 'Source + added'] }
 
 function refLabel(r) {

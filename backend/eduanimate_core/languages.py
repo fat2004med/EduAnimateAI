@@ -143,7 +143,32 @@ def split_for_tts(text: str, language: str, max_chars: int = 280) -> list[str]:
             p = p[cut + 1:].strip()
         if p:
             out.append(p)
-    return out
+    return _merge_tiny(out)
+
+
+def _words(t: str) -> int:
+    """Words that contain at least one letter (works for Latin, Urdu and Devanagari with vowel signs)."""
+    return sum(1 for tok in t.split() if re.search(r"[^\W\d_]", tok))
+
+
+def _merge_tiny(parts: list[str], min_words: int = 3) -> list[str]:
+    """Attach pieces such as "2." or "Step 1:" to the following sentence: voice models (especially
+    voice-cloning ones) fail or mumble on segments without real words."""
+    merged: list[str] = []
+    carry = ""
+    for p in parts:
+        p = (carry + " " + p).strip() if carry else p
+        carry = ""
+        if _words(p) < min_words:
+            carry = p
+            continue
+        merged.append(p)
+    if carry:
+        if merged:
+            merged[-1] = merged[-1] + " " + carry
+        else:
+            merged.append(carry)
+    return merged
 
 
 def check_voice_language(voice_family: str, language: str, acknowledged_approximation: bool = False) -> tuple[bool, str]:

@@ -53,6 +53,10 @@ class SceneRenderer:
         key = []
         for sh in self.scene["shapes"]:
             key.append(round(progress(sh.get("anim"), t), 3))
+            if sh.get("hide_at") is not None:
+                key.append(t >= sh["hide_at"])
+            if sh["type"] == "token":
+                key.append(tuple(round(v) for v in token_pos(sh, t)))
             if sh["type"] == "character":
                 t0, t1 = sh.get("talk", [0, 0])
                 key.append(int(t * 6) % 2 if t0 <= t <= t1 else -1)
@@ -72,6 +76,8 @@ class SceneRenderer:
         img = Image.new("RGB", (W, H), self.bg)
         d = ImageDraw.Draw(img)
         for sh in self.scene["shapes"]:
+            if sh.get("hide_at") is not None and t >= sh["hide_at"]:
+                continue
             p = progress(sh.get("anim"), t)
             if p <= 0:
                 continue
@@ -235,6 +241,55 @@ class SceneRenderer:
         outline = self._col(sh.get("stroke"), alpha)
         d.ellipse(box, fill=self._col(sh.get("fill"), alpha), outline=outline, width=width if outline else 0)
 
+    def _draw_token(self, d, sh, p, t):
+        alpha, _, _ = self._anim_offsets(sh, p)
+        x, y = token_pos(sh, t)
+        r = sh.get("r", 10)
+        col = self._col(sh["color"], alpha)
+        d.ellipse([self._s(x - r - 4), self._s(y - r - 4), self._s(x + r + 4), self._s(y + r + 4)], fill=self._col("#FFFFFF", alpha))
+        d.ellipse([self._s(x - r), self._s(y - r), self._s(x + r), self._s(y + r)], fill=col)
+
+    def _draw_icon(self, d, sh, p, t):
+        from .icons import icon_primitives
+        alpha, dx, sc = self._anim_offsets(sh, p)
+        size = sh["size"]
+        cx, cy = sh["x"] + size / 2, sh["y"] + size / 2
+        S = self._s
+
+        def tf(px, py):
+            return S(cx + (px - cx) * sc + dx), S(cy + (py - cy) * sc)
+        bg = self.scene.get("background", "#FFFFFF")
+        for pr in icon_primitives(sh["name"], sh["x"], sh["y"], size, sh["color"], sh.get("accent", sh["color"]), "#FFFFFF"):
+            fill = self._col(pr.get("fill"), alpha) if pr.get("fill") else None
+            stroke = self._col(pr.get("stroke"), alpha) if pr.get("stroke") else None
+            w = max(1, int(round(pr.get("w", 2) * self.k * sc)))
+            k = pr["k"]
+            if k in ("rect", "ellipse", "arc", "chord"):
+                x0, y0, x1, y1 = pr["box"]
+                (a, b), (c, e) = tf(x0, y0), tf(x1, y1)
+                box = [min(a, c), min(b, e), max(a, c), max(b, e)]
+                if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+                    continue
+                if k == "rect":
+                    d.rounded_rectangle(box, radius=S(pr.get("r", 0)) * sc, fill=fill, outline=stroke, width=w if stroke else 0)
+                elif k == "ellipse":
+                    d.ellipse(box, fill=fill, outline=stroke, width=w if stroke else 0)
+                elif k == "arc":
+                    d.arc(box, pr["a0"], pr["a1"], fill=stroke, width=w)
+                else:
+                    d.chord(box, pr["a0"], pr["a1"], fill=fill)
+            elif k == "poly":
+                pts = [tf(*q) for q in pr["pts"]]
+                d.polygon(pts, fill=fill)
+                if stroke:
+                    d.line(pts + [pts[0]], fill=stroke, width=w, joint="curve")
+            elif k == "line":
+                d.line([tf(*q) for q in pr["pts"]], fill=stroke, width=w, joint="curve")
+            elif k == "text" and sc > 0.3:
+                font = get_font(max(6, int(pr["size"] * self.k * sc)), True)
+                d.text(tf(*pr["xy"]), pr["text"], font=font, fill=fill, anchor="mm")
+        del bg
+
     def _draw_bubble(self, d, sh, p, t):
         alpha, _, sc = self._anim_offsets(sh, p)
         x, y, w, h = sh["x"], sh["y"], sh["w"], sh["h"]
@@ -300,6 +355,25 @@ class SceneRenderer:
             d.ellipse([S(hx - 10 * s), S(hy + 14 * s), S(hx + 10 * s), S(hy + 28 * s)], fill=self._col("#7F1D1D", alpha))
         else:
             d.arc([S(hx - 13 * s), S(hy + 6 * s), S(hx + 13 * s), S(hy + 24 * s)], 20, 160, fill=ink, width=max(1, int(3 * s * self.k)))
+
+
+def token_pos(sh: dict, t: float, move: float = 0.6) -> tuple[float, float]:
+    """Position of a travelling token: waits at step i, then moves to step i+1 just before it is spoken."""
+    pts, times = sh["points"], sh["times"]
+    pos = pts[0]
+    for i in range(1, min(len(pts), len(times))):
+        t1 = times[i]
+        t0 = t1 - move
+        if t >= t1:
+            pos = pts[i]
+        elif t > t0:
+            f = (t - t0) / move
+            a, b = pts[i - 1], pts[i]
+            f = f * f * (3 - 2 * f)
+            return (a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)
+        else:
+            break
+    return (pos[0], pos[1])
 
 
 def render_still(scene: dict, t: float, out_w: int, out_h: int, supersample: int = 2) -> Image.Image:

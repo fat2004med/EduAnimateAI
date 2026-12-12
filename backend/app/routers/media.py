@@ -43,7 +43,8 @@ def _scenes_for(pid: str, c: Chapter, aspect: str, theme: str) -> list[dict]:
         raise HTTPException(400, "Generate a script for this chapter first")
     man = narration_summary(pipeline_dirs(pid), c.id)
     durations = {k: v["duration"] + float(load_settings().get("section_pause", 0.7)) for k, v in man.items()}
-    return build_chapter_scenes(sc, durations, aspect, theme)
+    cues = {k: v.get("segments") or [] for k, v in man.items()}
+    return build_chapter_scenes(sc, durations, aspect, theme, cues=cues)
 
 
 @router.get("/projects/{pid}/chapters/{cid}/scenes")
@@ -192,6 +193,13 @@ def resume_job(jid: str, db=Depends(db_dep)):
     return {"resumed": jid}
 
 
+@router.post("/jobs/{jid}/dismiss")
+def dismiss_job(jid: str):
+    if not manager.dismiss(jid):
+        raise HTTPException(400, "Only finished, failed, cancelled or interrupted jobs can be dismissed")
+    return {"dismissed": jid}
+
+
 @router.post("/projects/{pid}/chapters/{cid}/reset-render")
 def reset_render(pid: str, cid: str, clear_cache: bool = False, db=Depends(db_dep)):
     c = get_chapter(db, pid, cid)
@@ -234,7 +242,8 @@ def serve_file(path: str, download: bool = False):
     if (DATA_DIR / "Voices" / "profiles").resolve() in f.parents:
         raise HTTPException(403, "Voice samples are only available through the Voice Studio")
     media = {".mp4": "video/mp4", ".wav": "audio/wav", ".srt": "text/plain; charset=utf-8", ".json": "application/json",
-             ".zip": "application/zip", ".png": "image/png", ".svg": "image/svg+xml"}.get(f.suffix.lower(), "application/octet-stream")
+             ".zip": "application/zip", ".webm": "video/webm",
+             ".mov": "video/quicktime", ".mkv": "video/x-matroska", ".png": "image/png", ".svg": "image/svg+xml"}.get(f.suffix.lower(), "application/octet-stream")
     return FileResponse(str(f), media_type=media, filename=f.name if download else None)
 
 

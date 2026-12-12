@@ -13,7 +13,7 @@ SECTION_KINDS = [
     "terminology", "definition", "formula", "symbols", "derivation", "worked_example",
     "practical_example", "common_mistakes", "summary", "revision_questions", "custom",
 ]
-TEMPLATES = ["title", "bullets", "definition", "formula", "worked_example", "flowchart", "bar_chart",
+TEMPLATES = ["title", "concept_map", "bullets", "definition", "formula", "worked_example", "flowchart", "bar_chart",
              "classroom", "neural_network", "array", "summary", "quiz"]
 
 

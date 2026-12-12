@@ -170,6 +170,15 @@ def is_number(s: str) -> bool:
         return False
 
 
+def _display(sentence: str, n: int = 200) -> str:
+    """A complete line for the screen (no half sentences); only very long sentences are shortened."""
+    return truncate(sentence.strip(), n)
+
+
+def _lc_article(term: str) -> str:
+    return re.sub(r"^(A|An|The)\s", lambda m: m.group(1).lower() + " ", term)
+
+
 def _key_phrase(sentence: str, n: int = 70) -> str:
     s = re.sub(r"^(however|therefore|thus|so|also|in addition|moreover|for example),?\s+", "", sentence.strip(), flags=re.I)
     s = re.split(r"[;:]|, (?:which|that|and|but|because)\b", s)[0]
@@ -304,7 +313,7 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
     # 2. Learning objectives (supplementary, derived from detected structure)
     objectives = []
     for d in defs[:3]:
-        objectives.append(f"Explain what {d['term']} means")
+        objectives.append(f"Explain what {_lc_article(d['term'])} means")
     for f in formula_items[:2]:
         parts = split_formula(f["text"])
         if parts:
@@ -315,7 +324,7 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
         objectives = [f"Understand the main ideas of {title}", "Recall the key points from the summary"]
     objectives = dedupe_keep_order(objectives)[:5]
     B.add("objectives", "Learning objectives",
-          P["objectives"] + " " + " ".join(f"{i + 1}. {o}." for i, o in enumerate(objectives)),
+          P["objectives"] + " " + " ".join(f"{i + 1}) {o}." for i, o in enumerate(objectives)),
           objectives, "bullets", chap_refs[:3], origin="supplementary",
           params={"heading": "Learning objectives", "icon": "target"})
 
@@ -336,14 +345,14 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
     basic_refs = [p["ref"] for p in paragraphs[:3]]
     if any(basic_src):
         B.add("basic_explanation", "The basic idea", P["basic"] + " " + simplify_text(" ".join(basic_src)),
-              [_key_phrase(s) for s in basic_src], "bullets", basic_refs, origin="mixed",
+              [_display(s) for s in basic_src], "bullets", basic_refs, origin="mixed",
               params={"heading": "The basic idea", "style": "whiteboard"})
 
     # 5. Terminology & definitions
     if keywords:
         B.add("terminology", "Key terms", P["terms"] + " " + ", ".join(keywords) + ".", keywords[:7],
-              "bullets", [d["ref"] for d in defs] or chap_refs[:2], origin="source",
-              params={"heading": "Key terms", "style": "chips"})
+              "concept_map", [d["ref"] for d in defs] or chap_refs[:2], origin="source",
+              params={"heading": "Key terms", "center": title.split(":")[-1].strip()})
     for d in defs[:5]:
         B.add("definition", d["term"], f"{P['def_intro'].format(term=d['term'])} {d['definition']}",
               [d["term"], truncate(d["definition"], 160)], "definition", [d["ref"]], origin="source",
@@ -375,11 +384,11 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
             tmpl, params = _pick_visual(text, chunk_blocks)
             heading = g["heading"] if part == 1 else f"{g['heading']} (cont.)"
             params.setdefault("heading", truncate(heading, 60))
-            bullets = [_key_phrase(b["text"]) for b in chunk_blocks if b["type"] == "list_item"] or \
-                      [_key_phrase(s) for s in split_sentences(text)[:5]]
+            bullets = [_display(b["text"]) for b in chunk_blocks if b["type"] == "list_item"] or \
+                      [_display(s) for s in split_sentences(text)[:5]]
             if tmpl == "flowchart":
                 raw = [b["text"] for b in chunk_blocks if b["type"] == "list_item"] or split_sentences(text)
-                params["steps"] = [truncate(re.sub(r"^(?:step\s*\d+|\d+)\s*[:.)\-]\s*", "", x, flags=re.I), 60) for x in raw[:6]]
+                params["steps"] = [truncate(re.sub(r"^(?:step\s*\d+|\d+)\s*[:.)\-]\s*", "", x, flags=re.I), 110) for x in raw[:6]]
             narration = (P["detail_intro"].format(topic=g["heading"]) + " " if part == 1 else "") + text
             B.add("detailed_explanation", heading, narration, bullets, tmpl,
                   [b["ref"] for b in chunk_blocks], origin="source", params=params)
@@ -438,7 +447,7 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
             if _EXAMPLE_RE.search(s):
                 examples.append((s, b["ref"]))
     for s, ref in examples[:2]:
-        B.add("practical_example", "Example", P["practical"] + " " + s, [_key_phrase(s, 110)], "classroom",
+        B.add("practical_example", "Example", P["practical"] + " " + s, [_display(s, 160)], "classroom",
               [ref], origin="source", params={"speech": "Here's an example!", "board": _key_phrase(s, 60)})
 
     # 9. Common mistakes (generic, supplementary, triggered by content)
@@ -458,12 +467,12 @@ def generate_chapter_script(project_id: str, chapter: dict, chapter_id: str, lan
 
     # 10. Summary
     summary_sents = first_sents[:5] or [title]
-    summary_pts = [_key_phrase(s, 80) for s in summary_sents]
+    summary_pts = [_display(s, 150) for s in summary_sents]
     B.add("summary", "Summary", P["summary"] + " " + " ".join(s.rstrip(".") + "." for s in summary_sents),
           summary_pts, "summary", chap_refs[:5], origin="source")
 
     # 11. Revision questions
-    qs = [f"What is {d['term']}?" for d in defs[:3]]
+    qs = [f"What is {_lc_article(d['term'])}?" for d in defs[:3]]
     for fb in formula_items[:2]:
         fd = analyse_formula(fb["text"], all_text)
         qs.append(f"What does each symbol in {fb['text'].strip()} represent?")

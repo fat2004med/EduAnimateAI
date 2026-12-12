@@ -297,12 +297,12 @@ def job_voice_download(ctx: JobContext) -> dict:
 
 
 def jobs_for(db, pid: str | None = None, limit: int = 50) -> list[dict]:
-    q = db.query(Job)
+    q = db.query(Job).filter(Job.status != "dismissed")
     if pid:
         q = q.filter(Job.project_id == pid)
     out = []
     for j in q.order_by(Job.created_at.desc()).limit(limit).all():
-        out.append({"id": j.id, "project_id": j.project_id, "kind": j.kind, "status": j.status, "progress": j.progress,
+        out.append({"id": j.id, "project_id": j.project_id, "project_name": (db.get(Project, j.project_id).name if j.project_id and db.get(Project, j.project_id) else ""), "kind": j.kind, "status": j.status, "progress": j.progress,
                     "message": j.message, "params": jload(j.params, {}), "result": jload(j.result, {}), "error": j.error,
                     "log": j.log, "created_at": j.created_at, "updated_at": j.updated_at, "finished_at": j.finished_at})
     return out

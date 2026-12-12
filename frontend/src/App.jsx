@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import {
   BookOpen, Clapperboard, FileSearch, FileText, Film, FolderOpen, GraduationCap, HelpCircle, History,
-  LayoutDashboard, Mic, Moon, PenSquare, PlusCircle, Settings as SettingsIcon, Sun, Wifi, WifiOff,
+  LayoutDashboard, Mic, Moon, PenSquare, PlusCircle, Settings as SettingsIcon, Sun, Video, Wifi, WifiOff,
 } from 'lucide-react'
 import { api } from './api'
 import { ProjectPicker } from './components/ui'
@@ -15,6 +15,7 @@ import VoiceStudio from './pages/VoiceStudio'
 import AnimationStudio from './pages/AnimationStudio'
 import RenderingCenter from './pages/RenderingCenter'
 import VideoLibrary from './pages/VideoLibrary'
+import TutorialStudio from './pages/TutorialStudio'
 import ProjectHistory from './pages/ProjectHistory'
 import Settings from './pages/Settings'
 import Help from './pages/Help'
@@ -29,6 +30,7 @@ const NAV = [
   { to: '/animation', label: 'Animation Studio', icon: Clapperboard, project: true },
   { to: '/render', label: 'Rendering Center', icon: Film, project: true },
   { to: '/videos', label: 'Video Library', icon: BookOpen },
+  { to: '/tutorial', label: 'Tutorial Voiceover', icon: Video },
   { to: '/history', label: 'Project History', icon: History },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
   { to: '/help', label: 'Help & Tutorials', icon: HelpCircle },
@@ -92,6 +94,7 @@ export default function App() {
             <Route path="/animation" element={<AnimationStudio />} />
             <Route path="/render" element={<RenderingCenter />} />
             <Route path="/videos" element={<VideoLibrary />} />
+            <Route path="/tutorial" element={<TutorialStudio />} />
             <Route path="/history" element={<ProjectHistory />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/help" element={<Help />} />

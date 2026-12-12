@@ -203,3 +203,77 @@ def rmtree_secure(folder: str) -> None:
         for f in files:
             secure_delete(os.path.join(root, f))
     shutil.rmtree(folder, ignore_errors=True)
+
+
+VOICE_CLEANUP_FILTER = (
+    "highpass=f=70,"                       # rumble / handling noise
+    "afftdn=nr=16:nf=-40:tn=1,"            # broadband noise reduction that tracks the noise (hiss)
+    "loudnorm=I=-18:TP=-1.5:LRA=11"        # even loudness across sections
+)  # then an adaptive gate (adaptive_gate) quietens breaths and noise between words
+
+
+def clean_voice(src: str, dst: str) -> str:
+    """Reduce hiss and audible breathing between phrases in (cloned) narration. Keeps the duration unchanged,
+    so sentence timings and subtitles stay correct."""
+    from .video import tool
+    ff = tool("ffmpeg")
+    if not ff:
+        raise RuntimeError("FFmpeg is required for voice cleanup")
+    with wave.open(src, "rb") as w:
+        rate, n = w.getframerate(), w.getnframes()
+    tmp = dst + ".clean.wav"
+    r = subprocess.run([ff, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-af", VOICE_CLEANUP_FILTER,
+                        "-ar", str(rate), "-ac", "1", "-sample_fmt", "s16", tmp], capture_output=True, timeout=600,
+                       creationflags=_NO_WINDOW)
+    if r.returncode != 0:
+        raise RuntimeError("Voice cleanup failed: " + r.stderr.decode("utf-8", "replace")[-300:])
+    adaptive_gate(tmp)
+    # pad/trim to the exact original length
+    with wave.open(tmp, "rb") as w:
+        data = w.readframes(w.getnframes())
+    need = n * 2
+    data = data[:need] + b"\x00" * max(0, need - len(data))
+    with wave.open(dst, "wb") as o:
+        o.setnchannels(1)
+        o.setsampwidth(2)
+        o.setframerate(rate)
+        o.writeframes(data)
+    os.remove(tmp)
+    return dst
+
+
+def adaptive_gate(path: str, reduce_db: float = 22.0, hold_s: float = 0.12, ramp_s: float = 0.015) -> None:
+    """Attenuate everything that is clearly quieter than the voice (breaths, hiss, room noise between words).
+    Thresholds come from this recording's own levels, so soft speech is kept. In place, same length."""
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        rate, n = w.getframerate(), w.getnframes()
+        x = np.frombuffer(w.readframes(n), dtype="<i2").astype(np.float32) / 32768.0
+    hop = max(1, int(rate * 0.01))
+    m = len(x) // hop
+    if m < 20:
+        return
+    rms = np.sqrt((x[: m * hop].reshape(m, hop) ** 2).mean(axis=1) + 1e-12)
+    db = 20 * np.log10(rms)
+    floor, speech = np.percentile(db, 10), np.percentile(db, 80)
+    if speech - floor < 10:      # no clear gap between voice and noise: leave it alone
+        return
+    thr = min(floor + 0.45 * (speech - floor), speech - 14)
+    open_ = db > thr
+    hold = int(hold_s / 0.01)
+    if hold:                     # keep word endings: stay open a little after the voice stops
+        k = np.convolve(open_.astype(np.float32), np.ones(hold + 1), mode="full")[:m]
+        open_ = k > 0
+        pre = np.convolve(open_[::-1].astype(np.float32), np.ones(4), mode="full")[:m][::-1]
+        open_ = pre > 0          # ...and open ~30 ms before it starts
+    g = np.where(open_, 1.0, 10 ** (-reduce_db / 20)).astype(np.float32)
+    r = max(1, int(ramp_s / 0.01))
+    g = np.convolve(g, np.ones(r) / r, mode="same")
+    gain = np.repeat(g, hop)
+    gain = np.concatenate([gain, np.full(len(x) - len(gain), gain[-1] if len(gain) else 1.0, dtype=np.float32)])
+    y = (np.clip(x * gain, -1, 1) * 32767).astype("<i2")
+    with wave.open(path, "wb") as o:
+        o.setnchannels(1)
+        o.setsampwidth(2)
+        o.setframerate(rate)
+        o.writeframes(y.tobytes())

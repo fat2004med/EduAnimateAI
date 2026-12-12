@@ -57,7 +57,7 @@ def disk_free_gb(path: Path | str = DATA_DIR) -> float:
 def storage_report() -> dict:
     s = load_settings()
     usage = {}
-    for sub in ("Projects", "Uploads", "Extracted", "Scripts", "Audio", "Animations", "Videos", "Exports", "Backups", "Temp", "Logs", "Voices"):
+    for sub in ("Projects", "Uploads", "Extracted", "Scripts", "Audio", "Animations", "Videos", "Exports", "Backups", "Temp", "Logs", "Voices", "Tutorials"):
         usage[sub] = round(folder_size(DATA_DIR / sub) / 1e6, 1)
     try:
         du = shutil.disk_usage(str(DATA_DIR))

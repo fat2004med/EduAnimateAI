@@ -139,6 +139,15 @@ If no cloning engine is available, EduAnimate says so — it never narrates a "p
 EduAnimate never replaces a requested language with another one: if no voice for the lecture language is available it
 stops and lists the options.
 
+**Voice and screen stay together.** Narration is generated sentence by sentence and the exact time of every spoken
+sentence is stored. Each bullet, flowchart step, formula symbol, concept-map term and quiz question appears and is
+written *while* the matching sentence is spoken; the current flowchart step is highlighted and a token travels to it.
+Long lists continue on a new "page" instead of being squeezed, and lines are shown as complete sentences.
+
+**Cleaner cloned voices.** Personal-voice narration is cleaned automatically (hiss reduction, even loudness and an
+adaptive gate that quietens breaths and noise between words, without changing timing). The best results still come
+from a quiet 15–30 s sample without loud breathing.
+
 ## 5. Optional cloud processing (Google Colab / Kaggle)
 
 The laptop never depends on the cloud. When you want AI-generated scripts or Urdu/Hindi neural narration:
@@ -159,6 +168,8 @@ The laptop never depends on the cloud. When you want AI-generated scripts or Urd
    generator. Scripts you approved locally are kept unless `regenerate_approved` is set.
 4. **Re-running after a disconnect** continues from the last completed chapter. Unsaved state of a dead runtime cannot
    be recovered — files you already downloaded are always safe.
+   With `"rerender_old_videos": True` (default), chapters made by an older version are re-rendered with the newest
+   animations while their existing narration is reused (no voice re-generation).
 5. Download the result ZIP → **Cloud tab → Validate & import**. The package is checked (project ID, chapter IDs,
    manifest, file paths, file types/content, no executables, no path traversal, zip-bomb limits). Existing videos or
    approved scripts are only replaced after you confirm; the original package is kept in
@@ -166,6 +177,27 @@ The laptop never depends on the cloud. When you want AI-generated scripts or Urd
 
 After editing the core engine, rebuild the notebooks with `python scripts\build_notebooks.py`
 (both notebooks embed the same `backend/eduanimate_core` package).
+
+## 5b. Tutorial Voiceover (screen recording + your cloned voice)
+
+Make a narrated walkthrough of any app (for example this project) **without your real voice in the video**:
+
+1. Record the screen with the **microphone off**: `Win + Alt + R` (Xbox Game Bar) or OBS Studio, saved as MP4.
+   Move slowly and pause briefly on each step.
+2. Open **Tutorial Voiceover** in the sidebar and upload the recording.
+3. Play it and press **Mark** where each step starts, then type what to say (English). Or click **Paste as text** and
+   paste lines such as `00:12 First, I create a new project and upload my document.`
+4. Choose your consented **personal voice** (Voice Studio → Create profile, English) and click **Generate voice**.
+   Locally this needs the cloning add-on (`install_voice_cloning.bat`). Faster: **Export for Colab** → upload the
+   `…_voiceover_job.zip` to the same Colab notebook → run it → **Import Colab result**. Only the text lines (and, with
+   your explicit permission, the voice sample) are uploaded; **the recording never leaves the laptop**.
+5. Click **Render MP4**. Each line starts exactly at its mark. If a sentence is longer than its step, the picture holds
+   on the last frame until the sentence ends, so voice and screen never drift apart. The recording's own sound is
+   removed; subtitles are added (soft track + `.srt`).
+
+A short opening card ("The narration in this video is an AI-generated version of my own voice…") is on by default;
+you can edit or turn it off. Only new or edited lines are re-generated; cut parts are cached, so re-rendering after a
+small change is quick. Files: `D:\EduAnimateAI\Tutorials\<id>\` (`output\` holds the MP4 and SRT).
 
 ## 6. Storage layout (default `D:\EduAnimateAI`)
 
@@ -179,6 +211,7 @@ D:\EduAnimateAI
   Audio\<id>\        narration WAVs + checkpoints
   Animations\<id>\   scene JSON + per-scene render cache (resume)
   Videos\<id>\       chapters\*.mp4, subtitles\*.srt, final\lecture.mp4 + .srt
+  Tutorials\<id>\  screen recording, line audio, output\<name>.mp4 + .srt
   Exports\  Backups\  Temp\  Logs\  Voices\
 ```
 C: holds only the code, `.venv` and `node_modules`. Storage monitoring warns before rendering if less than the

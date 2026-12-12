@@ -119,6 +119,16 @@ class JobManager:
             ev.set()
         return True
 
+    def dismiss(self, jid: str) -> bool:
+        """Hide an interrupted/failed job the user does not want to resume (files already made are kept)."""
+        with SessionLocal() as db:
+            j = db.get(Job, jid)
+            if not j or j.status in ("processing", "pending"):
+                return False
+            j.status, j.message, j.updated_at = "dismissed", "Dismissed by user", now()
+            db.commit()
+        return True
+
     def active_count(self) -> int:
         with SessionLocal() as db:
             return db.query(Job).filter(Job.status.in_(["processing", "pending"])).count()

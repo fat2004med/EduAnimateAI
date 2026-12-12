@@ -21,7 +21,7 @@ from .config import DATA_DIR, ROOT_DIR, apply_runtime_settings, ensure_dirs
 from .database import init_db
 from .jobs import manager
 from . import services  # noqa: F401  (registers job handlers)
-from .routers import cloud, media, projects, system, voice
+from .routers import cloud, media, projects, system, tutorials, voice
 
 ensure_dirs()
 _handler = RotatingFileHandler(DATA_DIR / "Logs" / "eduanimate.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
@@ -34,7 +34,7 @@ app = FastAPI(title="EduAnimate AI", version=__version__)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 
-for r in (system.router, projects.router, voice.router, media.router, cloud.router):
+for r in (system.router, projects.router, voice.router, media.router, cloud.router, tutorials.router):
     app.include_router(r)
 
 

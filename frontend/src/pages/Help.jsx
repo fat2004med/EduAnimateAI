@@ -41,6 +41,14 @@ export default function Help() {
           <li>Download the result ZIP and import it in the Cloud tab. Everything is validated first; existing files are never overwritten without confirmation.</li>
         </ol>
       </Card>
+      <Card title="Tutorial Voiceover: a walkthrough video in your cloned voice">
+        <ol className="list-decimal list-inside space-y-1.5 text-sm">
+          <li>Record the screen with the microphone off (<b>Win + Alt + R</b> or OBS, MP4).</li>
+          <li>Tutorial Voiceover → upload it → press <b>Mark</b> at each step and type what to say (English).</li>
+          <li>Choose your personal voice → <b>Generate voice</b> (laptop) or <b>Export for Colab</b> and import the result. The recording itself is never uploaded.</li>
+          <li><b>Render MP4</b>: each line starts at its mark; the picture holds still when a sentence needs more time. The recording's own sound is removed.</li>
+        </ol>
+      </Card>
       <Card title="FAQ & troubleshooting">
         <dl className="space-y-3">{FAQ.map(([q, a]) => <div key={q}><dt className="font-medium">{q}</dt><dd className="muted">{a}</dd></div>)}</dl>
       </Card>

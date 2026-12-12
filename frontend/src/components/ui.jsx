@@ -120,7 +120,7 @@ export function Badge({ color = 'gray', children, title }) {
 const STATUS_COLORS = {
   completed: 'green', approved: 'green', extracted: 'green', ok: 'green', imported: 'green',
   processing: 'blue', pending: 'gray', draft: 'amber', none: 'gray', partial: 'amber', silent: 'amber',
-  failed: 'red', interrupted: 'purple', cancelled: 'gray', warning: 'amber', critical: 'red',
+  failed: 'red', interrupted: 'purple', cancelled: 'gray', dismissed: 'gray', warning: 'amber', critical: 'red',
 }
 export function StatusBadge({ status }) {
   const labels = { none: 'no script', silent: 'silent track' }

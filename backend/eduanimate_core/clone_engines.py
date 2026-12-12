@@ -104,12 +104,26 @@ class CloneSynth:
             self.model = ChatterboxMultilingualTTS.from_pretrained(device=self.dev)
             self.sr = self.model.sr
 
-    def __call__(self, text: str, out_wav: str) -> float:
+    def _gen(self, text: str):
         if self.engine == "xtts":
-            wav = self.model.tts(text=text, speaker_wav=self.reference, language=self.lang)
-        else:
-            wav = self.model.generate(text, language_id=self.lang, audio_prompt_path=self.reference)
-            wav = wav.squeeze(0).detach().cpu().numpy()
+            return self.model.tts(text=text, speaker_wav=self.reference, language=self.lang)
+        wav = self.model.generate(text, language_id=self.lang, audio_prompt_path=self.reference)
+        return wav.squeeze(0).detach().cpu().numpy()
+
+    def __call__(self, text: str, out_wav: str) -> float:
+        import re
+        text = re.sub(r"\s+", " ", text).strip()
+        if not re.search(r"[^\W\d_]", text):  # nothing speakable (e.g. "2.") -> a short pause, not a crash
+            import numpy as np
+            return _write(out_wav, np.zeros(int(self.sr * 0.3), dtype=np.float32), self.sr)
+        try:
+            wav = self._gen(text)
+        except (IndexError, RuntimeError):
+            # Chatterbox occasionally fails on very short or oddly punctuated input: retry once with
+            # cleaned punctuation; a second failure is reported (no fake audio).
+            clean = re.sub(r"[^\w\s,.?!'-]", " ", text, flags=re.UNICODE)
+            clean = re.sub(r"\s+", " ", clean).strip().rstrip(".") + "."
+            wav = self._gen(clean)
         return _write(out_wav, wav, self.sr)
 
     def unload(self):
