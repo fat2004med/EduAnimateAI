@@ -67,7 +67,8 @@ def durations(t: dict) -> tuple[dict[str, float], dict[str, dict]]:
 def plan_for(t: dict) -> dict:
     d, _ = durations(t)
     card = float(t["disclosure"]["seconds"]) if t["disclosure"].get("enabled") else 0.0
-    return vo.plan_timeline(t["lines"], d, t["video"]["duration"], fps=t.get("fps", 30), card_seconds=card)
+    return vo.plan_timeline(t["lines"], d, t["video"]["duration"], fps=t.get("fps", 30), card_seconds=card,
+                            keep_sound=t.get("keep_sound") or [])
 
 
 def view(t: dict) -> dict:
@@ -85,13 +86,13 @@ def view(t: dict) -> dict:
                          "stale": rec.get("signature") != signature(t)}
     else:
         out["result"] = None
-    out["script_text"] = vo.script_to_text(t["lines"])
+    out["script_text"] = vo.script_to_text(t["lines"], t.get("keep_sound"))
     return out
 
 
 def signature(t: dict) -> str:
     import hashlib
-    return hashlib.sha1(json.dumps([t["lines"], t["voice_id"], t["speed"], t["disclosure"], t["resolution"]],
+    return hashlib.sha1(json.dumps([t["lines"], t["voice_id"], t["speed"], t["disclosure"], t["resolution"], t.get("keep_sound") or []],
                                    sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -161,7 +162,7 @@ async def create_tutorial(file: UploadFile = File(...), name: str = Form("")):
          "video": {"file": dst.name, "original_name": (file.filename or "")[:200], "duration": round(info["duration"], 3),
                    "width": int(info["video"]["width"]), "height": int(info["video"]["height"]),
                    "size_mb": round(size / 1e6, 1), "had_audio": bool(info["audio"])},
-         "lines": [], "voice_id": (s.get("voice") or {}).get("voice_id"), "speed": 1.0, "fps": 30, "resolution": "1080p",
+         "lines": [], "keep_sound": [], "voice_id": (s.get("voice") or {}).get("voice_id"), "speed": 1.0, "fps": 30, "resolution": "1080p",
          "disclosure": {"enabled": True, "text": vo.DEFAULT_DISCLOSURE, "subtitle": "", "seconds": 4.0}}
     save(t)
     with SessionLocal() as db:
@@ -189,6 +190,7 @@ class TutorialPatch(BaseModel):
     speed: Optional[float] = None
     resolution: Optional[str] = None
     disclosure: Optional[Disclosure] = None
+    keep_sound: Optional[list[dict]] = None
 
 
 @router.put("/tutorials/{tid}")
@@ -196,9 +198,13 @@ def update_tutorial(tid: str, body: TutorialPatch):
     t = load(tid)
     try:
         if body.script_text is not None:
-            t["lines"] = vo.parse_script_text(body.script_text)
+            parsed = vo.parse_script(body.script_text)
+            t["lines"] = parsed["lines"]
+            t["keep_sound"] = vo.normalise_keep(parsed["keep_sound"], t["video"]["duration"])
         elif body.lines is not None:
             t["lines"] = vo.normalise_lines(body.lines)
+        if body.keep_sound is not None:
+            t["keep_sound"] = vo.normalise_keep(body.keep_sound, t["video"]["duration"])
     except vo.VoiceoverError as e:
         raise HTTPException(400, str(e)) from e
     if body.name:
@@ -224,7 +230,7 @@ def update_tutorial(tid: str, body: TutorialPatch):
 @router.post("/tutorials/parse")
 def parse_text(body: dict):
     try:
-        return {"lines": vo.parse_script_text(str(body.get("text", "")))}
+        return vo.parse_script(str(body.get("text", "")))
     except vo.VoiceoverError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -386,3 +392,57 @@ async def cloud_import(tid: str, file: UploadFile = File(...)):
         res["warning"] = (f"The result was made for voice '{res['voice']}', but the tutorial is now set to "
                           f"'{t['voice_id']}'. Switch the voice back to use the imported audio.")
     return {**res, "tutorial": view(t)}
+
+
+# ------------------------------------------------------------------ combine finished parts into one video
+COMBINED = ROOT / "_combined"
+
+
+class JoinIn(BaseModel):
+    ids: list[str]
+    name: str = "Full tutorial"
+
+
+@router.get("/tutorials-combined")
+def list_combined():
+    out = []
+    if COMBINED.exists():
+        for f in sorted(COMBINED.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            rec = read_json(f, None)
+            if rec and os.path.exists(rec.get("video", "")):
+                out.append({**rec, "video": rel(rec["video"]), "subtitles": rel(rec["subtitles"]), "id": f.stem})
+    return out
+
+
+@router.post("/tutorials-combine")
+def combine(body: JoinIn):
+    if len(body.ids) < 2:
+        raise HTTPException(400, "Choose at least two parts")
+    for tid in body.ids:
+        t = load(tid)
+        rec = read_json(tdir(tid) / "render.json", None)
+        if not rec or not os.path.exists(rec.get("video", "")):
+            raise HTTPException(400, f"'{t['name']}' has no rendered video yet. Render it first.")
+        if rec.get("signature") != signature(t):
+            raise HTTPException(400, f"'{t['name']}' was changed after its last render. Render it again first, "
+                                     "so the combined video has the latest version.")
+    jid = manager.submit("tutorial_join", None, {"ids": body.ids, "name": body.name.strip()[:120] or "Full tutorial"},
+                         f"Combine {len(body.ids)} tutorial parts")
+    return {"job_id": jid}
+
+
+@handler("tutorial_join")
+def job_tutorial_join(ctx: JobContext) -> dict:
+    parts = []
+    for tid in ctx.params["ids"]:
+        rec = read_json(tdir(tid) / "render.json", None)
+        parts.append({"video": rec["video"], "subtitles": rec.get("subtitles")})
+    name = safe_filename(ctx.params["name"]) or "Full_tutorial"
+    jid = time.strftime("%Y%m%d_%H%M%S")
+    out = COMBINED / f"{name}_{jid}.mp4"
+    rec = vo.join_videos(parts, str(out), str(COMBINED / f"_work_{jid}"), cancel=ctx.cancelled, progress=ctx.progress)
+    rec.update({"name": ctx.params["name"], "tutorial_ids": ctx.params["ids"]})
+    atomic_write_json(COMBINED / f"{name}_{jid}.json", rec)
+    with SessionLocal() as db:
+        log_activity(db, "tutorial", f"Combined {len(parts)} tutorial parts into '{ctx.params['name']}' ({rec['duration']:.0f} s)")
+    return {"video": rel(out), "_message": f"Combined video ready ({rec['duration'] / 60:.1f} min)"}

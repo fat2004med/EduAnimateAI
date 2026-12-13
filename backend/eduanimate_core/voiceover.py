@@ -83,6 +83,22 @@ def fmt_timestamp(t: float) -> str:
     return f"{h}:{m:02d}:{sec}" if h else f"{m:02d}:{sec}"
 
 
+_KEEP = re.compile(r"^\s*\[?\s*(\d{1,2}(?::\d{1,2}){1,2}(?:[.,]\d{1,3})?)\s*(?:-|–|—|to)\s*"
+                   r"(\d{1,2}(?::\d{1,2}){1,2}(?:[.,]\d{1,3})?)\s*\]?\s*[\[(]?\s*(?:keep\s+)?original\s+sound\s*[\])]?\s*$", re.I)
+
+
+def parse_script(text: str) -> dict:
+    """Like parse_script_text, but lines such as '05:10 - 05:42 [original sound]' become kept-sound stretches."""
+    keep, rest = [], []
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        m = _KEEP.match(raw)
+        if m:
+            keep.append({"start": parse_timestamp(m.group(1)), "end": parse_timestamp(m.group(2))})
+        else:
+            rest.append(raw)
+    return {"lines": parse_script_text("\n".join(rest)), "keep_sound": normalise_keep(keep)}
+
+
 def parse_script_text(text: str) -> list[dict]:
     """Turn pasted text into lines. A line starting with a timestamp starts a new entry;
     lines without one continue the previous entry (so long paragraphs can wrap)."""
@@ -129,8 +145,10 @@ def normalise_lines(lines: list[dict]) -> list[dict]:
     return clean
 
 
-def script_to_text(lines: list[dict]) -> str:
-    return "\n".join(f"{fmt_timestamp(ln['time'])} {ln['text']}" for ln in lines)
+def script_to_text(lines: list[dict], keep_sound: list[dict] | None = None) -> str:
+    rows = [(ln["time"], f"{fmt_timestamp(ln['time'])} {ln['text']}") for ln in lines]
+    rows += [(k["start"], f"{fmt_timestamp(k['start'])} - {fmt_timestamp(k['end'])} [original sound]") for k in keep_sound or []]
+    return "\n".join(r for _, r in sorted(rows, key=lambda x: x[0]))
 
 
 # ------------------------------------------------------------------ line audio
@@ -235,7 +253,8 @@ def generate_line_audio(lines: list[dict], audio_dir: str | Path, voice: str, sp
 
 # ------------------------------------------------------------------ timeline
 def plan_timeline(lines: list[dict], durations: dict[str, float], video_duration: float, fps: int = 30,
-                  lead: float = 0.15, gap: float = 0.35, card_seconds: float = 0.0) -> dict:
+                  lead: float = 0.15, gap: float = 0.35, card_seconds: float = 0.0,
+                  keep_sound: list[dict] | None = None) -> dict:
     """Lay speech over the recording, holding frames where a line needs more time.
 
     Everything is computed in whole frames so the audio stays frame-accurate.
@@ -272,10 +291,14 @@ def plan_timeline(lines: list[dict], durations: dict[str, float], video_duration
         pieces.append({"kind": "video", "start_f": 0, "frames_src": marks[0], "freeze_f": 0})
         out_f += marks[0]
     planned = []
+    keep = normalise_keep(keep_sound or [], video_duration)
+    keep_starts = [int(round(k["start"] * fps)) for k in keep]
     for i, ln in enumerate(ls):
         start = marks[i]
         end = marks[i + 1] if i + 1 < len(ls) else src_frames
-        seg = end - start
+        # a kept-sound stretch starting inside this step ends the step there, so any hold comes before the sound
+        cut = min([f for f in keep_starts if start < f < end], default=end)
+        seg = cut - start
         d = durations.get(ln["id"])
         need_f = int(math.ceil(((d or 0.0) + lead + gap) * fps)) if d is not None else 0
         freeze = max(0, need_f - seg)
@@ -284,14 +307,51 @@ def plan_timeline(lines: list[dict], durations: dict[str, float], video_duration
                         "has_audio": d is not None})
         pieces.append({"kind": "video", "start_f": start, "frames_src": seg, "freeze_f": freeze})
         out_f += seg + freeze
+        if cut < end:
+            pieces.append({"kind": "video", "start_f": cut, "frames_src": end - cut, "freeze_f": 0})
+            out_f += end - cut
         if freeze / fps > 6:
             warnings.append(f"At {fmt_timestamp(ln['time'])} the video will pause for {freeze / fps:.1f} s while the line is "
                             "spoken. Shorten the line or record that step more slowly.")
     missing = sum(1 for p in planned if not p["has_audio"])
     if missing:
         warnings.append(f"{missing} line(s) have no audio yet — generate the voice first.")
+    o = 0
+    for p in pieces:
+        p["out_f"] = o
+        o += p["frames_src"] + p["freeze_f"]
+    for k in keep:  # output times of each kept stretch (inside the video pieces, never in a held frame)
+        k["out"] = [[round((p["out_f"] + max(0, int(round(k["start"] * fps)) - p["start_f"])) / fps, 3),
+                     round((p["out_f"] + min(p["frames_src"], int(round(k["end"] * fps)) - p["start_f"])) / fps, 3)]
+                    for p in pieces if p["kind"] == "video"
+                    and int(round(k["start"] * fps)) < p["start_f"] + p["frames_src"] and int(round(k["end"] * fps)) > p["start_f"]]
+        for ln in planned:
+            if not ln["has_audio"]:
+                continue
+            a, b = ln["out_start"], ln["out_start"] + ln["duration"]
+            if any(a < y - 0.05 and b > x + 0.05 for x, y in k["out"]):
+                warnings.append(f"The line at {fmt_timestamp(ln['time'])} is spoken while the original sound "
+                                f"({fmt_timestamp(k['start'])}–{fmt_timestamp(k['end'])}) plays; both will be heard together. "
+                                "Move the line before or after that stretch, or shorten it.")
     return {"pieces": pieces, "lines": planned, "total": round(out_f / fps, 3), "frames": out_f, "fps": fps,
-            "warnings": warnings}
+            "warnings": warnings, "keep_sound": keep}
+
+
+def normalise_keep(keep: list[dict], video_duration: float | None = None) -> list[dict]:
+    """Stretches of the recording whose own sound is kept (e.g. playing a voice sample or a finished video)."""
+    out = []
+    for k in keep or []:
+        a, b = round(parse_timestamp(k.get("start", 0)), 2), round(parse_timestamp(k.get("end", 0)), 2)
+        if video_duration is not None:
+            b = min(b, round(video_duration, 2))
+        if b - a < 0.3:
+            raise VoiceoverError(f"An 'original sound' stretch at {fmt_timestamp(a)} must end at least 0.3 s after it starts.")
+        out.append({"start": a, "end": b, "gain": round(min(3.0, max(0.1, float(k.get("gain", 1.0)))), 2)})
+    out.sort(key=lambda x: x["start"])
+    for x, y in zip(out, out[1:]):
+        if y["start"] < x["end"]:
+            raise VoiceoverError(f"Two 'original sound' stretches overlap at {fmt_timestamp(y['start'])}.")
+    return out
 
 
 # ------------------------------------------------------------------ rendering
@@ -387,7 +447,7 @@ def render_voiceover(source: str, plan: dict, line_meta: dict[str, dict], out_mp
                      resolution: str = "1080p", card_text: str | None = None, card_subtitle: str = "",
                      crf: int = 22, cancel: Callable[[], bool] | None = None, progress: Progress = _noop) -> dict:
     """Cut, freeze, concatenate, lay the narration underneath and add subtitles. Returns a record."""
-    from .audio_quality import assert_real_speech
+    from .audio_quality import speech_stats
     from .subtitles import _two_lines, cues_to_srt
     from .video import RenderCancelled, add_soft_subtitles, build_padded_audio, concat_videos, mux_audio, probe, validate_video
 
@@ -416,7 +476,7 @@ def render_voiceover(source: str, plan: dict, line_meta: dict[str, dict], out_mp
     for i, p in enumerate(plan["pieces"]):
         if cancel and cancel():
             raise RenderCancelled()
-        key_src = json.dumps([sig, p, w, h, fps, crf, (card_text, card_subtitle) if p["kind"] == "card" else None])
+        key_src = json.dumps([sig, {k: p[k] for k in ("kind", "start_f", "frames_src", "freeze_f")}, w, h, fps, crf, (card_text, card_subtitle) if p["kind"] == "card" else None])
         key = hashlib.sha1(key_src.encode()).hexdigest()[:16]
         out = seg_dir / f"{key}.mp4"
         if not out.exists():
@@ -450,22 +510,69 @@ def render_voiceover(source: str, plan: dict, line_meta: dict[str, dict], out_mp
     progress(0.9, "Building the narration track")
     wav = str(wd / "narration.wav")
     build_padded_audio(parts, wav)
+    track = wav
+    if plan.get("keep_sound"):
+        if not info["audio"]:
+            raise VoiceoverError("You marked 'original sound' stretches, but this recording has no sound track. "
+                                 "Record again with desktop audio on, or remove those stretches.")
+        progress(0.91, "Adding the recording's own sound where you kept it")
+        orig = _original_sound_track(source, plan, str(wd), cancel)
+        track = str(wd / "mixed.wav")
+        _run([_ff(), "-y", "-hide_banner", "-loglevel", "error", "-i", wav, "-i", orig, "-filter_complex",
+              "[0:a][1:a]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95", "-ar", "24000", "-ac", "1", track],
+             cancel=cancel)
     Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
     srt = str(Path(out_mp4).with_suffix(".srt"))
     Path(srt).write_text(cues_to_srt(cues), encoding="utf-8")
     progress(0.94, "Adding narration and subtitles")
     Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
     with_audio = str(wd / "with_audio.mp4")
-    mux_audio(silent_video, wav, with_audio)   # subtitles added separately: -shortest would stop at the last cue
+    mux_audio(silent_video, track, with_audio)   # subtitles added separately: -shortest would stop at the last cue
     add_soft_subtitles(with_audio, srt, out_mp4)
     Path(with_audio).unlink(missing_ok=True)
     vinfo = validate_video(out_mp4, expect_duration=total, need_audio=True, tolerance=1.0)
-    speech = assert_real_speech(wav, "Tutorial narration")
+    # every line was already checked for real speech; here the whole track must hold (most of) that speech.
+    # A tutorial can have long quiet stretches, so the expected share comes from the script, not a fixed ratio.
+    speech = speech_stats(wav)
+    expected = sum(line_meta[ln["id"]]["duration"] for ln in lines) / max(total, 0.1)
+    if speech["speech_ratio"] < 0.4 * expected:
+        raise VoiceoverError(f"The narration track holds less speech than the script ({speech['speech_ratio'] * 100:.0f}% voiced "
+                             f"frames, about {expected * 100:.0f}% expected). Generate the voice again.")
     Path(silent_video).unlink(missing_ok=True)
     progress(1.0, "Tutorial video ready")
     return {"video": out_mp4, "subtitles": srt, "duration": round(vinfo["duration"], 2), "width": w, "height": h,
             "fps": fps, "lines": len(lines), "freezes": sum(1 for ln in lines if ln["freeze"] > 0),
-            "frozen_seconds": round(sum(ln["freeze"] for ln in lines), 1), "speech": speech, "created": time.time()}
+            "frozen_seconds": round(sum(ln["freeze"] for ln in lines), 1), "speech": speech,
+            "original_sound_seconds": round(sum(k["end"] - k["start"] for k in plan.get("keep_sound") or []), 1),
+            "created": time.time()}
+
+
+def _original_sound_track(source: str, plan: dict, work_dir: str, cancel=None) -> str:
+    """The recording's own sound, silent everywhere except the kept stretches (and silent while a frame is held)."""
+    from .video import build_padded_audio
+    fps = plan["fps"]
+    od = Path(work_dir) / "orig_sound"
+    od.mkdir(parents=True, exist_ok=True)
+    parts: list[tuple[str | None, float]] = []
+    for i, p in enumerate(plan["pieces"]):
+        n_out = (p["frames_src"] + p["freeze_f"]) / fps
+        a0, a1 = p["start_f"] / fps, (p["start_f"] + p["frames_src"]) / fps
+        ranges = [(max(k["start"], a0) - a0, min(k["end"], a1) - a0, k["gain"]) for k in plan["keep_sound"]
+                  if p["kind"] == "video" and k["start"] < a1 and k["end"] > a0]
+        if not ranges:
+            parts.append((None, n_out))
+            continue
+        on = "+".join(f"between(t,{x:.3f},{y:.3f})" for x, y, _ in ranges)
+        gains = "".join(f",volume={g}:enable='between(t,{x:.3f},{y:.3f})'" for x, y, g in ranges if g != 1.0)
+        out = od / f"p{i:04d}.wav"
+        _run([_ff(), "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{a0:.4f}", "-t", f"{a1 - a0:.4f}", "-i", source,
+              "-vn", "-ac", "1", "-ar", "24000", "-af", f"volume=0:enable='not({on})'{gains},apad",
+              "-t", f"{a1 - a0:.4f}", str(out)], cancel=cancel)
+        parts.append((str(out), n_out))
+    out_wav = str(Path(work_dir) / "original_sound.wav")
+    build_padded_audio(parts, out_wav)
+    shutil.rmtree(od, ignore_errors=True)
+    return out_wav
 
 
 # ------------------------------------------------------------------ cloud package (no video inside)
@@ -612,3 +719,76 @@ def import_voiceover_result(zip_path: str, audio_dir: str, tutorial_id: str, sta
         imported += 1
     shutil.rmtree(staging, ignore_errors=True)
     return {"imported": imported, "engine": res.get("engine"), "voice": res.get("voice")}
+
+
+# ------------------------------------------------------------------ combining several finished parts
+def join_videos(parts: list[dict], out_mp4: str, work_dir: str, cancel=None, progress: Progress = _noop) -> dict:
+    """parts: [{"video": mp4, "subtitles": srt or None}] in order -> one MP4 with merged subtitles.
+
+    Parts with the same size/frame rate are joined without re-encoding (fast, no quality loss);
+    otherwise every part is scaled/padded to the first part's size first."""
+    from .subtitles import cues_to_srt
+    from .video import add_soft_subtitles, probe, validate_video
+    if len(parts) < 2:
+        raise VoiceoverError("Choose at least two finished parts to combine")
+    wd = Path(work_dir)
+    wd.mkdir(parents=True, exist_ok=True)
+    infos = [probe(p["video"]) for p in parts]
+    for p, i in zip(parts, infos):
+        if not i["video"] or not i["audio"]:
+            raise VoiceoverError(f"{Path(p['video']).name} has no picture or no narration")
+    w, h = int(infos[0]["video"]["width"]), int(infos[0]["video"]["height"])
+    fps = 30
+    files = []
+    for k, (p, i) in enumerate(zip(parts, infos)):
+        same = int(i["video"]["width"]) == w and int(i["video"]["height"]) == h
+        if same:
+            files.append(p["video"])
+            continue
+        progress(0.6 * k / len(parts), f"Resizing part {k + 1} to {w}×{h}")
+        fixed = str(wd / f"part{k}.mp4")
+        _run([_ff(), "-y", "-hide_banner", "-loglevel", "error", "-i", p["video"], "-map", "0:v:0", "-map", "0:a:0",
+              "-vf", f"fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-ar", "24000", "-ac", "1",
+              fixed], cancel=cancel)
+        files.append(fixed)
+    progress(0.7, "Joining the parts")
+    lst = wd / "list.txt"
+    lst.write_text("".join("file '" + str(Path(f).resolve()).replace("\\", "/").replace("'", "'\\''") + "'\n" for f in files),
+                   encoding="utf-8")
+    joined = str(wd / "joined.mp4")
+    _run([_ff(), "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
+          "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", joined], cancel=cancel)
+    # merged subtitles, each part shifted by the length of the parts before it
+    cues, offset = [], 0.0
+    for p, i in zip(parts, infos):
+        if p.get("subtitles") and os.path.exists(p["subtitles"]):
+            for c in parse_srt(Path(p["subtitles"]).read_text(encoding="utf-8")):
+                cues.append({**c, "start": c["start"] + offset, "end": c["end"] + offset})
+        offset += i["duration"]
+    Path(out_mp4).parent.mkdir(parents=True, exist_ok=True)
+    srt = str(Path(out_mp4).with_suffix(".srt"))
+    Path(srt).write_text(cues_to_srt(cues), encoding="utf-8")
+    progress(0.9, "Adding subtitles")
+    add_soft_subtitles(joined, srt, out_mp4)
+    Path(joined).unlink(missing_ok=True)
+    info = validate_video(out_mp4, expect_duration=offset, need_audio=True, tolerance=2.0)
+    shutil.rmtree(wd, ignore_errors=True)
+    progress(1.0, "Combined video ready")
+    return {"video": out_mp4, "subtitles": srt, "duration": round(info["duration"], 2), "parts": len(parts),
+            "width": w, "height": h, "created": time.time()}
+
+
+def parse_srt(text: str) -> list[dict]:
+    def ts(x):
+        hh, mm, rest = x.strip().replace(",", ".").split(":")
+        return int(hh) * 3600 + int(mm) * 60 + float(rest)
+    cues = []
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n").strip()):
+        rows = block.split("\n")
+        for j, r in enumerate(rows):
+            if "-->" in r:
+                a, b = r.split("-->")
+                cues.append({"start": ts(a), "end": ts(b), "text": "\n".join(rows[j + 1:]).strip()})
+                break
+    return cues

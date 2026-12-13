@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AudioLines, Cloud, Crosshair, Download, Film, Play, Plus, Save, Trash2, Upload, Video, Wand2,
+  ArrowDown, ArrowUp, AudioLines, Cloud, Combine, Crosshair, Download, Film, Play, Plus, Save, Trash2, Upload, Video, Volume2, Wand2,
 } from 'lucide-react'
 import { api, estimateSeconds, fileUrl, fmtDate, fmtDuration, vttUrl } from '../api'
 import { Alert, Badge, Card, Empty, JobCard, PageHeader, Spinner, useApi, useJob, useToast } from '../components/ui'
@@ -33,6 +33,7 @@ export default function TutorialStudio() {
       <div className="grid lg:grid-cols-4 gap-4">
         <div className="space-y-4">
           <NewTutorial onCreated={(t) => { list.reload(); setTid(t.id) }} />
+          <CombineCard list={list.data} />
           <Card title="My tutorials" bodyClass="p-2">
             {!list.data ? <Spinner /> : !list.data.length ? <p className="muted p-3">None yet.</p> :
               list.data.map((t) => (
@@ -162,6 +163,7 @@ function Editor({ tid, onDeleted, onChanged }) {
               <span className="text-xs text-slate-500">Recording: {fmtDuration(t.video.duration)} · {t.video.width}×{t.video.height}{t.video.had_audio ? ' · its own sound will be removed' : ''}</span>
             </div>
             {current >= 0 && lines[current]?.text && <div className="text-sm bg-slate-100 dark:bg-slate-800 rounded-lg p-2"><b>Now:</b> {lines[current].text}</div>}
+            <KeepSound t={t} now={now} put={put} seek={seek} />
           </div>
           <div className="xl:col-span-2 space-y-3 text-sm">
             <VoicePanel t={t} voices={voices.data} put={put} playLine={playLine} />
@@ -176,7 +178,7 @@ function Editor({ tid, onDeleted, onChanged }) {
         </div>}>
         {textMode ? (
           <div className="space-y-2">
-            <p className="text-xs text-slate-500">One line per step: <code>mm:ss</code> then what to say. Lines without a time continue the line above.</p>
+            <p className="text-xs text-slate-500">One line per step: <code>mm:ss</code> then what to say. Lines without a time continue the line above. To keep the recording's own sound (a voice sample, a video playing), add a line like <code>05:10 - 05:42 [original sound]</code>.</p>
             <textarea className="input font-mono text-xs h-64" value={text} placeholder={EXAMPLE} onChange={(e) => setText(e.target.value)} />
             <button className="btn-primary" onClick={async () => { if (await put({ script_text: text })) setTextMode(false) }}>Apply script</button>
           </div>
@@ -351,5 +353,88 @@ function CloudPanel({ t, reload }) {
           <input type="file" accept=".zip" className="hidden" onChange={(e) => e.target.files[0] && doImport(e.target.files[0])} /></label>
       </div>
     </details>
+  )
+}
+
+const fmtR = (k) => `${fmtT(k.start)} – ${fmtT(k.end)}`
+
+function KeepSound({ t, now, put, seek }) {
+  const toast = useToast()
+  const [start, setStart] = useState(null)
+  const keep = t.keep_sound || []
+  if (!t.video.had_audio) {
+    return <p className="text-xs text-slate-500">This recording has no sound track, so “Keep original sound” is not available. (Record with desktop audio on if you want to play a voice sample or a video in the tutorial.)</p>
+  }
+  const save = (k) => put({ keep_sound: k })
+  const end = async () => {
+    if (start == null || now - start < 0.3) { toast('Press “Sound starts here” first, then play to the end of the sound', 'warning'); return }
+    if (await save([...keep, { start, end: Math.round(now * 10) / 10, gain: 1 }])) setStart(null)
+  }
+  return (
+    <div className="border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-sm space-y-2">
+      <div className="font-medium flex items-center gap-2"><Volume2 className="w-4 h-4" />Keep original sound</div>
+      <p className="text-xs text-slate-500">Everywhere else the recording's sound is removed. Keep it where the sound itself matters, for example when you play your voice sample or a finished video. Don't put a script line inside these stretches.</p>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-secondary py-1" onClick={() => setStart(Math.round(now * 10) / 10)}>Sound starts here ({fmtT(now)})</button>
+        <button className="btn-secondary py-1" disabled={start == null} onClick={end}>Sound ends here</button>
+        {start != null && <span className="text-xs text-brand-700 self-center">Started at {fmtT(start)} — play to the end of the sound</span>}
+      </div>
+      {keep.map((k, i) => (
+        <div key={i} className="flex items-center gap-2 text-xs">
+          <Badge color="blue">{fmtR(k)}</Badge>
+          <button className="btn-ghost py-0.5 text-xs" onClick={() => seek(k.start)}><Play className="w-3 h-3" />Watch</button>
+          <select className="input py-0.5 w-36 text-xs" value={k.gain} onChange={(e) => save(keep.map((x, j) => j === i ? { ...x, gain: parseFloat(e.target.value) } : x))}>
+            <option value="0.6">Volume 60%</option><option value="1">Volume 100%</option><option value="1.5">Volume 150%</option><option value="2">Volume 200%</option>
+          </select>
+          <button className="btn-ghost p-1 text-slate-400" title="Remove" onClick={() => save(keep.filter((_, j) => j !== i))}><Trash2 className="w-3.5 h-3.5" /></button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function CombineCard({ list }) {
+  const toast = useToast()
+  const combined = useApi('/api/tutorials-combined')
+  const [order, setOrder] = useState(null)
+  const [pick, setPick] = useState({})
+  const [name, setName] = useState('EduAnimate AI full tutorial')
+  const [jobId, setJobId] = useState(null)
+  const job = useJob(jobId, (j) => { toast(j.message || j.status, j.status === 'completed' ? 'success' : 'error'); combined.reload(true) })
+  const done = (list || []).filter((t) => t.video)
+  useEffect(() => { setOrder([...done].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((t) => t.id)) }, [list]) // eslint-disable-line
+  if (!done.length || !order) return null
+  const byId = Object.fromEntries(done.map((t) => [t.id, t]))
+  const ids = order.filter((id) => byId[id])
+  const chosen = ids.filter((id) => pick[id] ?? true)
+  const move = (i, d) => { const o = [...ids]; [o[i], o[i + d]] = [o[i + d], o[i]]; setOrder(o) }
+  const go = async () => {
+    try { const r = await api.post('/api/tutorials-combine', { ids: chosen, name }); setJobId(r.job_id) } catch (e) { toast(e.message, 'error') }
+  }
+  return (
+    <Card title="Combine into one video">
+      <div className="space-y-2 text-sm">
+        <p className="text-xs text-slate-500">Finished parts, joined in this order. Only the first part's opening card is shown once.</p>
+        {ids.map((id, i) => (
+          <div key={id} className="flex items-center gap-1">
+            <input type="checkbox" checked={pick[id] ?? true} onChange={(e) => setPick({ ...pick, [id]: e.target.checked })} />
+            <span className="flex-1 truncate">{i + 1}. {byId[id].name}</span>
+            <button className="btn-ghost p-0.5" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="w-3.5 h-3.5" /></button>
+            <button className="btn-ghost p-0.5" disabled={i === ids.length - 1} onClick={() => move(i, 1)}><ArrowDown className="w-3.5 h-3.5" /></button>
+          </div>
+        ))}
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="btn-primary w-full" disabled={chosen.length < 2 || (job && ['processing', 'pending'].includes(job.status))} onClick={go}><Combine className="w-4 h-4" />Combine {chosen.length} parts</button>
+        {job && <JobCard job={job} onCancel={(id) => api.post(`/api/jobs/${id}/cancel`)} />}
+        {(combined.data || []).map((c) => (
+          <div key={c.id} className="border border-slate-200 dark:border-slate-800 rounded-lg p-2 space-y-1">
+            <div className="font-medium truncate">{c.name}</div>
+            <div className="text-xs text-slate-500">{fmtDuration(c.duration)} · {c.parts} parts</div>
+            <video src={fileUrl(c.video)} controls className="w-full rounded bg-black"><track kind="subtitles" src={vttUrl(c.subtitles)} srcLang="en" label="English" /></video>
+            <a className="btn-primary w-full py-1" href={fileUrl(c.video, true)}><Download className="w-4 h-4" />Download</a>
+          </div>
+        ))}
+      </div>
+    </Card>
   )
 }

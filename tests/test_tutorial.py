@@ -147,3 +147,57 @@ def test_tutorial_voiceover_end_to_end(client, tmp_path, data_dir):
     assert client.delete(f"/api/tutorials/{other}").status_code == 400
     assert client.delete(f"/api/tutorials/{other}", params={"confirm": True}).status_code == 200
     assert any(x["id"] == tid for x in client.get("/api/tutorials").json())
+
+
+def test_plan_keep_sound_holds_before_the_sound():
+    ls = vo.normalise_lines([{"time": 0, "text": "a"}, {"time": 20, "text": "b"}])
+    p = vo.plan_timeline(ls, {ls[0]["id"]: 8.0, ls[1]["id"]: 1.0}, 30, keep_sound=[{"start": 5, "end": 15}])
+    k = p["keep_sound"][0]
+    assert k["out"][0][0] >= 8.0 + 0.15            # the long line finishes before the kept sound starts
+    assert k["out"][0][1] - k["out"][0][0] == pytest.approx(10, abs=0.05)
+    assert not p["warnings"]
+    parsed = vo.parse_script("00:00 a\n00:05 - 00:15 [original sound]\n00:20 b")
+    assert len(parsed["lines"]) == 2 and parsed["keep_sound"][0]["end"] == 15
+    with pytest.raises(vo.VoiceoverError):
+        vo.normalise_keep([{"start": 1, "end": 5}, {"start": 4, "end": 6}])
+
+
+@needs_ffmpeg
+@needs_voice
+def test_keep_sound_and_combine(client, tmp_path, data_dir):
+    import numpy as np, wave
+    rec = tmp_path / "s.mp4"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=10",
+                    "-f", "lavfi", "-i", "sine=f=440:duration=10", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(rec)], check=True)
+    ids = []
+    for n in (2, 1):
+        t = client.post("/api/tutorials", files={"file": ("s.mp4", open(rec, "rb"), "video/mp4")}, data={"name": f"Part {n}"}).json()
+        r = client.put(f"/api/tutorials/{t['id']}", json={"voice_id": first_voice(), "disclosure": {"enabled": n == 1, "seconds": 2},
+                       "script_text": "00:00 Here is my voice sample.\n00:02 - 00:06 [original sound]\n00:07 That was it."})
+        assert r.status_code == 200 and r.json()["keep_sound"][0]["end"] == 6
+        assert _wait(client, client.post(f"/api/tutorials/{t['id']}/narrate", json={}).json()["job_id"])["status"] == "completed"
+        jj = _wait(client, client.post(f"/api/tutorials/{t['id']}/render").json()["job_id"]); assert jj["status"] == "completed", jj.get("error") or jj.get("message")
+        ids.append(t["id"])
+    t1 = client.get(f"/api/tutorials/{ids[1]}").json()
+    assert t1["result"]["original_sound_seconds"] == 4.0
+    # the tone is audible inside the kept stretch and absent in the line before it
+    out = tmp_path / "o.wav"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(data_dir / t1["result"]["video"]), "-ac", "1", "-ar", "24000", str(out)], check=True)
+    w = wave.open(str(out)); a = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(float)
+    ks = t1["plan"]["keep_sound"][0]["out"][0]
+    def tone(t0):
+        x = a[int(t0 * 24000):int(t0 * 24000) + 12000]
+        f = np.abs(np.fft.rfft(x)); hz = np.fft.rfftfreq(len(x), 1 / 24000)
+        return f[(hz > 430) & (hz < 450)].max() / (f.sum() + 1)
+    assert tone(ks[0] + 1.0) > 10 * tone(ks[0] - 1.5)
+    # combine in name order (Part 1 first)
+    assert client.post("/api/tutorials-combine", json={"ids": ids[:1]}).status_code == 400
+    j = _wait(client, client.post("/api/tutorials-combine", json={"ids": [ids[1], ids[0]], "name": "Full"}).json()["job_id"])
+    assert j["status"] == "completed", j
+    c = client.get("/api/tutorials-combined").json()[0]
+    from eduanimate_core.video import probe
+    t0 = client.get(f"/api/tutorials/{ids[0]}").json()
+    assert abs(probe(data_dir / c["video"])["duration"] - (t0["result"]["duration"] + t1["result"]["duration"])) < 0.5
+    srt = (data_dir / c["subtitles"]).read_text(encoding="utf-8")
+    assert srt.count("That was it") == 2 and srt.count("AI-generated") == 1
