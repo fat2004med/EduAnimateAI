@@ -2,6 +2,19 @@
 
 **Local-first educational document → narrated, animated video lecture generator.**
 
+## Demo video
+
+[![EduAnimate AI demo video (3 min)](docs/demo_thumbnail.jpg)](https://github.com/fat2004med/EduAnimateAI/releases/download/v1.0/EduAnimate_AI_tutorial.mp4)
+
+**[▶ Watch the 3-minute demo (MP4, 1080p)](https://github.com/fat2004med/EduAnimateAI/releases/download/v1.0/EduAnimate_AI_tutorial.mp4)** ·
+[English subtitles (SRT)](https://github.com/fat2004med/EduAnimateAI/releases/download/v1.0/EduAnimate_AI_tutorial.srt) ·
+[Release v1.0](https://github.com/fat2004med/EduAnimateAI/releases/tag/v1.0)
+
+How it works in five steps: **Upload** a document → **check** the chapters → **approve** the lecture scripts →
+generate the **voice** → **render** the animated MP4. The demo walks through every page of the app and ends with a
+lecture that EduAnimate produced on its own. Narration: an AI clone of the author's own voice (ElevenLabs), used with
+her consent.
+
 Upload a PDF, DOCX, PPTX or TXT file. EduAnimate extracts the text (with page/slide references), organises it into
 chapters, writes a beginner-friendly chapter-wise lecture script, narrates it with a local Piper voice, builds animated
 whiteboard / motion-graphics / cartoon / technical scenes, and renders an H.264 MP4 with SRT subtitles — on an ordinary
